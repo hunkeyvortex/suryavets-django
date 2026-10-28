@@ -15,6 +15,16 @@ BACKEND = 'cloudinary_storage.storage.MediaCloudinaryStorage'
 PREFIX = 'svm/'  # Leave room for media/products/thumbnails/ in 100-character fields.
 
 
+def remote_exists(storage, name):
+    """Bound network checks; a timeout/403/5xx is not evidence of absence."""
+    import requests
+    with requests.head(storage.url(name), timeout=(5, 20)) as response:
+        if response.status_code == 404:
+            return False
+        response.raise_for_status()
+        return True
+
+
 def media_references():
     for model in apps.get_models():
         for field in model._meta.concrete_fields:
@@ -54,7 +64,7 @@ def migration_storage():
         def _upload(self, name, content):
             return cloudinary.uploader.upload(
                 content, public_id=name, resource_type=self._get_resource_type(name),
-                overwrite=False, unique_filename=False, tags=self.TAG,
+                overwrite=False, unique_filename=False, tags=self.TAG, timeout=45,
             )
     return DeterministicStorage()
 
@@ -72,13 +82,18 @@ class Command(BaseCommand):
         if not dry and not cloud:
             raise CommandError('Select the Cloudinary media backend before applying.')
         root = Path(options['media_root'] or settings.MEDIA_ROOT).resolve()
-        if not root.is_dir():
+        if not root.is_dir() and not (cloud and dry):
             raise CommandError('Local media root must be an existing directory.')
         storage = storages['default'] if cloud else None
         uploader = migration_storage() if cloud and not dry else None
         counts = dict(total_references=0, local_found=0, already_cloud_hosted=0,
                       missing_local=0, would_upload=0, uploaded=0, updated_references=0, errors=0)
         seen = {}
+        remote_cache = {}
+        def exists(name):
+            if name not in remote_cache:
+                remote_cache[name] = remote_exists(storage, name)
+            return remote_cache[name]
         for model, field, pk, name in media_references():
             counts['total_references'] += 1
             label = f'{model._meta.label}:{pk}:{field.name}'
@@ -87,7 +102,7 @@ class Command(BaseCommand):
                 found = path.is_file()
                 counts['local_found'] += int(found)
                 if name not in seen:
-                    if storage and storage.exists(name):
+                    if storage and exists(name):
                         seen[name] = ('hosted', name)
                     elif not found:
                         seen[name] = ('missing', name)
@@ -100,7 +115,7 @@ class Command(BaseCommand):
                         target = storage._prepend_prefix(target) if storage else 'media/' + target
                         if field.max_length and len(target) > field.max_length:
                             raise ValueError('Target name exceeds existing field length')
-                        remote = bool(storage and storage.exists(target))
+                        remote = bool(storage and exists(target))
                         if not remote:
                             counts['would_upload'] += 1
                             if not dry:

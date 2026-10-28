@@ -10,6 +10,6 @@ Required Render environment variables:
 - `DJANGO_ALLOWED_HOSTS`: the Render hostname, and later `suryavets.com,www.suryavets.com`.
 - `CSRF_TRUSTED_ORIGINS`: comma-separated HTTPS origins, for example `https://your-service.onrender.com,https://suryavets.com,https://www.suryavets.com`.
 
-Use an SMTP-compatible `DJANGO_EMAIL_BACKEND` and its provider settings before sending production order emails. HSTS defaults to one year in production; set `SECURE_HSTS_SECONDS=0` until the final HTTPS domain is confirmed if you need to defer it.
+Use `DJANGO_EMAIL_BACKEND=shop.mail_backends.BrevoEmailBackend` with the verified sender and private Brevo settings described in `docs/production-order-email.md`. HSTS defaults to zero until the final HTTPS domain is confirmed; increase it deliberately after acceptance.
 
-Static files are served by WhiteNoise after `collectstatic`. Product images are currently local development media; do not rely on Render's filesystem for persistent uploads. Configure Cloudinary or S3-compatible storage before uploading the production catalogue.
+Static files are served by WhiteNoise after `collectstatic`. Production uses Cloudinary for persistent media; local development may still use local files. Do not rely on Render's filesystem for product uploads. The October 6 migration report verified 5,245 cloud-hosted references; that historical report is not a fresh production audit or proof that every product has assigned artwork.

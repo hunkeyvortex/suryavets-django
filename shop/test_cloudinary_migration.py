@@ -23,6 +23,9 @@ class CloudinaryMigrationTests(TestCase):
         self.storage = Mock()
         self.storage._prepend_prefix.side_effect = lambda name: name if name.startswith('media/') else 'media/' + name
         self.storage.exists.side_effect = lambda name: name in self.assets
+        self.remote = patch.object(command, 'remote_exists', side_effect=lambda storage, name: storage.exists(name))
+        self.remote.start()
+        self.addCleanup(self.remote.stop)
         self.uploader = Mock()
         def save(name, content):
             self.assertEqual(content.read(), b'owned-test-image')
@@ -142,3 +145,35 @@ class CloudinaryMigrationTests(TestCase):
         self.assertEqual(upload.call_args.kwargs['public_id'], 'media/' + name)
         self.assertFalse(upload.call_args.kwargs['overwrite'])
         self.assertFalse(upload.call_args.kwargs['unique_filename'])
+        self.assertEqual(upload.call_args.kwargs['timeout'], 45)
+
+    def test_remote_timeout_never_uploads_or_reassigns(self):
+        self.storage.exists.side_effect = TimeoutError('network unavailable')
+        with self.assertRaises(CommandError):
+            self.run_command()
+        self.uploader.save.assert_not_called()
+        self.category.refresh_from_db()
+        self.assertEqual(self.category.image.name, 'categories/cat.png')
+
+    def test_cloud_verification_does_not_require_local_media_directory(self):
+        self.assets.add('categories/cat.png')
+        output = StringIO()
+        call_command('migrate_media_to_cloudinary', dry_run=True,
+            media_root=str(self.root / 'absent'), stdout=output)
+        self.assertEqual(json.loads(output.getvalue().splitlines()[-1])['already_cloud_hosted'], 1)
+        self.uploader.save.assert_not_called()
+
+
+class RemoteMediaCheckTests(TestCase):
+    @patch('requests.head')
+    def test_bounded_head_and_only_404_means_missing(self, head):
+        storage = Mock()
+        storage.url.return_value = 'https://example.invalid/asset'
+        response = head.return_value.__enter__.return_value
+        response.status_code = 404
+        self.assertFalse(command.remote_exists(storage, 'asset'))
+        head.assert_called_once_with(storage.url.return_value, timeout=(5, 20))
+        response.status_code = 503
+        response.raise_for_status.side_effect = RuntimeError('unavailable')
+        with self.assertRaises(RuntimeError):
+            command.remote_exists(storage, 'asset')
