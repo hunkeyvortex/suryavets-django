@@ -1,7 +1,6 @@
 """Shared purchase policy. No free-item exception and no source-data writes.
 
-An explicit latest CRM hold blocks sale. Absence of a review is not a hold:
-mandatory catalog approval remains a separate launch rollout.
+Current recorded CRM approval is mandatory. Missing or stale evidence denies sale.
 """
 import logging
 from dataclasses import dataclass
@@ -32,9 +31,10 @@ def annotate_products(queryset):
     return queryset.annotate(purchase_decision=held_expression(OuterRef('pk')))
 
 
-def held(product):
-    decision = getattr(product, 'purchase_decision', None)
-    if decision is None:
+def held(product, *, presentation=False):
+    if presentation and hasattr(product, '_approval_reviews'):
+        decision = product._approval_reviews[0].decision if product._approval_reviews else None
+    else:
         decision = product.catalog_reviews.order_by('-created_at', '-pk').values_list('decision', flat=True).first()
     return decision == 'held'
 
@@ -43,7 +43,7 @@ def has_packs(product):
     return bool(list(product.variants.all())) or any(list(p.variants.all()) for p in product.family_members.all())
 
 
-def purchase_state(product, variant=None, quantity=1, *, required_variant=False):
+def purchase_state(product, variant=None, quantity=1, *, required_variant=False, presentation=False):
     if not product or not product.is_active:
         return PurchaseState('inactive_product', 'This product is no longer available.')
     root = product.variant_family if product.variant_family_id else product
@@ -51,9 +51,14 @@ def purchase_state(product, variant=None, quantity=1, *, required_variant=False)
         return PurchaseState('inactive_family', 'This product family is unavailable.')
     if variant and (variant.product_id != product.pk or not variant.is_active):
         return PurchaseState('invalid_variant', 'The selected pack is no longer available; please choose another pack.')
+    # The optional localhost homepage preview is presentation-only. Blocking
+    # here also closes product-detail, cart and checkout routes for its items.
+    from shop.featured_products import FEATURED_PRODUCT_IDS
+    if str(product.pk) in FEATURED_PRODUCT_IDS or str(root.pk) in FEATURED_PRODUCT_IDS:
+        return PurchaseState('development_preview', 'Preview only — not available for purchase.')
     if not variant and (required_variant or product.variant_family_id or has_packs(product)):
         return PurchaseState('variant_required', 'Please select an available pack; no size has been substituted.')
-    if held(product) or (root.pk != product.pk and held(root)):
+    if held(product, presentation=presentation) or (root.pk != product.pk and held(root, presentation=presentation)):
         return PurchaseState('held', 'This item is awaiting catalog review. Please contact SuryaVets.')
     item = variant or product
     price = Decimal(item.current_price)
@@ -63,6 +68,9 @@ def purchase_state(product, variant=None, quantity=1, *, required_variant=False)
         return PurchaseState('quantity', 'Please enter a quantity between 1 and 10000.')
     if (variant is not None or product.track_inventory) and (item.stock_quantity is None or item.stock_quantity < quantity):
         return PurchaseState('stock', 'The requested quantity is not currently available; there is not enough stock.')
+    from .catalog_approval import verified_approval
+    if not verified_approval(product, presentation=presentation) or (root.pk != product.pk and not verified_approval(root, presentation=presentation)):
+        return PurchaseState('approval_required', 'Currently unavailable. This item requires catalog approval.')
     return PurchaseState()
 
 
@@ -93,8 +101,9 @@ def effective_price(*, variant=False):
 def eligible_variants(queryset):
     """SQL projection of the same activity/hold/positive-price/stock rules."""
     from shop.models import Product
-    products = annotate_products(Product.objects.filter(pk=OuterRef('product_id'), is_active=True)).exclude(purchase_decision='held')
-    roots = annotate_products(Product.objects.filter(pk=OuterRef('product__variant_family_id'), is_active=True, variant_family__isnull=True)).exclude(purchase_decision='held')
+    approved = approved_product_ids()
+    products = Product.objects.filter(pk=OuterRef('product_id'), pk__in=approved, is_active=True)
+    roots = Product.objects.filter(pk=OuterRef('product__variant_family_id'), pk__in=approved, is_active=True, variant_family__isnull=True)
     return queryset.alias(purchase_price=effective_price(variant=True)).filter(
         Exists(products), Q(product__variant_family__isnull=True) | Exists(roots),
         is_active=True, stock_quantity__gt=0, purchase_price__gt=0)
@@ -103,7 +112,22 @@ def eligible_variants(queryset):
 def simple_price_expression():
     from shop.models import Product, ProductVariant
     packs = ProductVariant.objects.filter(Q(product_id=OuterRef('pk')) | Q(product__variant_family_id=OuterRef('pk')))
-    candidates = annotate_products(Product.objects.filter(pk=OuterRef('pk'), is_active=True,
+    candidates = annotate_products(Product.objects.filter(pk=OuterRef('pk'), pk__in=approved_product_ids(), is_active=True,
         variant_family__isnull=True)).filter(~Exists(packs)).exclude(purchase_decision='held').alias(
         price=effective_price()).filter(Q(track_inventory=False) | Q(stock_quantity__gt=0), price__gt=0)
     return Subquery(candidates.annotate(result=F('price')).values('result')[:1])
+
+
+def approved_product_ids():
+    """Conservative projection of the Python snapshot policy, never an authority.
+
+    SQL cannot reproduce the canonical JSON digest portably. Verify only recorded
+    approval candidates, without caching across requests. Final writes always
+    revalidate purchase_state inside their transaction; a queryset is not a grant.
+    """
+    from shop.models import Product
+    from shop.featured_products import FEATURED_PRODUCT_IDS
+    from .catalog_approval import verified_approval, prefetch_approval
+    candidates = prefetch_approval(Product.objects.filter(is_active=True).exclude(
+        catalog_approved_digest='').exclude(pk__in=FEATURED_PRODUCT_IDS))
+    return [p.pk for p in candidates if verified_approval(p, presentation=True)]

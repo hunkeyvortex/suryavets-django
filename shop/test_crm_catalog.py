@@ -9,8 +9,10 @@ from django.test import TestCase, override_settings
 from django.urls import reverse
 from .models import Category, Product, ProductVariant, CRMActivity, Order
 from .test_checkout import CHECKOUT_DATA
+from .testing_delivery import TEST_DELIVERY_POLICY
 
 
+@override_settings(SURYAVETS_DELIVERY_POLICY=TEST_DELIVERY_POLICY)
 class CatalogEditorTests(TestCase):
     @classmethod
     def setUpTestData(cls):
@@ -59,10 +61,12 @@ class CatalogEditorTests(TestCase):
         self.assertEqual(self.product.name, 'Changed elsewhere')
 
     def test_archive_restore_preserves_orders_stock_and_requires_confirmation(self):
+        from shop.testing_approval import approve_sale
+        approve_sale(self.product)
         from django.test import Client
         buyer = Client()
         buyer.post(reverse('shop:add_to_cart', args=[self.product.pk]), {'quantity': 1})
-        token = buyer.get(reverse('shop:checkout')).context['checkout_token']
+        token = buyer.post(reverse('shop:checkout'), {**CHECKOUT_DATA, 'action': 'review_delivery'}).context['checkout_token']
         buyer.post(reverse('shop:checkout'), {**CHECKOUT_DATA, 'checkout_token': token})
         order = Order.objects.get()
         self.product.refresh_from_db()

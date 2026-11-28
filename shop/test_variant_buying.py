@@ -1,5 +1,5 @@
 from decimal import Decimal
-from django.test import TestCase
+from django.test import TestCase, override_settings
 from django.urls import reverse
 from django.core.exceptions import ValidationError
 from django.contrib.auth import get_user_model
@@ -7,14 +7,19 @@ from .models import Category, Product, ProductVariant, ProductImage, CartItem, O
 from .services.variants import variant_options, card_offer
 from .management.commands.import_shopify_products import Command as Importer
 from .test_checkout import CHECKOUT_DATA
+from shop.testing_approval import approve_sale
+from shop.testing_delivery import TEST_DELIVERY_POLICY
 
 
+@override_settings(SURYAVETS_DELIVERY_POLICY=TEST_DELIVERY_POLICY)
 class VariantBuyingTests(TestCase):
     def setUp(self):
         self.product = Product.objects.create(name='Verified food', category=Category.objects.create(name='Dog'), base_price=1200, stock_quantity=0)
         self.small = self.pack('1.5 kg', '1.5', 'kg', '1050', 0)
         self.medium = self.pack('4 kg', '4', 'kg', '2500', 1)
         self.large = self.pack('5 kg', '5', 'kg', '2950', 2)
+        approve_sale(self.product)
+        self.small.refresh_from_db(); self.medium.refresh_from_db(); self.large.refresh_from_db()
 
     def pack(self, name, quantity, unit, price, order, **extra):
         return ProductVariant.objects.create(product=self.product, name=name, quantity=Decimal(quantity), unit=unit,
@@ -30,23 +35,29 @@ class VariantBuyingTests(TestCase):
         self.assertEqual([o['value_saving'] for o in options], [0, 300, 550])
         self.assertEqual([o['best_value'] for o in options], [False, False, True])
         self.medium.selling_price = 2000; self.medium.save()
+        approve_sale(self.product)
         self.assertTrue(self.options()[1]['best_value'])  # not the largest pack
 
     def test_units_groups_unverified_and_unavailable_are_not_miscompared(self):
         self.small.quantity = 1500; self.small.unit = 'g'; self.small.save()
+        approve_sale(self.product)
         self.assertEqual(self.options()[0]['unit_price'], 700)
         self.large.unit = 'ml'; self.large.save()
+        approve_sale(self.product)
         self.assertFalse(self.options()[2]['best_value'])
         self.medium.comparison_group = ''; self.medium.save()
         self.assertFalse(any(o['best_value'] for o in self.options()))
         self.large.unit = 'kg'; self.large.stock_quantity = 0; self.large.save()
+        approve_sale(self.product)
         self.assertFalse(self.options()[2]['best_value'])
         self.small.quantity = None; self.small.unit = ''; self.small.save()
+        approve_sale(self.product)
         self.assertIsNone(self.options()[0]['unit_price'])
 
     def test_volume_and_ties(self):
         self.small.quantity = 500; self.small.unit = 'ml'; self.small.selling_price = 500; self.small.save()
         self.medium.quantity = 1; self.medium.unit = 'L'; self.medium.selling_price = 1000; self.medium.save()
+        approve_sale(self.product)
         self.assertEqual(self.options()[0]['unit_price'], 1000)
         self.assertFalse(self.options()[0]['best_value'])
         self.assertFalse(self.options()[1]['best_value'])
@@ -68,7 +79,7 @@ class VariantBuyingTests(TestCase):
         self.client.post(reverse('shop:update_cart_item', args=[large_line.pk]), {'quantity': 3})
         large_line.refresh_from_db(); self.assertEqual(large_line.quantity, 3)
         self.assertEqual(large_line.total_price, 8850)
-        token = self.client.get(reverse('shop:checkout')).context['checkout_token']
+        token = self.client.post(reverse('shop:checkout'), {**CHECKOUT_DATA, 'action': 'review_delivery'}).context['checkout_token']
         response = self.client.post(reverse('shop:checkout'), {**CHECKOUT_DATA, 'checkout_token': token})
         self.assertEqual(response.status_code, 302)
         purchased = OrderItem.objects.get(product_variant=self.large)

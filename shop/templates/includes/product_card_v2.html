@@ -1,9 +1,9 @@
 {% load shop_filters %}
 {% product_card_data product as card %}
-<article class="store-product-card sv-product-card" data-product-card>
+<article class="store-product-card sv-product-card" data-product-card aria-labelledby="product-card-{{ product.pk }}-title">
   <div class="sv-card__media">
     <a class="store-product-card__image" href="{% url 'shop:product_detail' product.slug %}" aria-label="View {{ product.family_name|default:product.name }}">
-      <img data-card-image {% if card.selected.image %}src="{{ card.selected.image }}"{% else %}hidden{% endif %} alt="{{ card.selected.alt }}" loading="lazy" decoding="async">
+      <img data-card-image {% if card.selected.image %}src="{{ card.selected.image }}"{% else %}hidden{% endif %} alt="{{ card.selected.alt }}" loading="{% if eager_image %}eager{% else %}lazy{% endif %}" decoding="async" width="360" height="360"{% if eager_image %} fetchpriority="high"{% endif %}>
       <span class="sv-card__photo-missing" data-card-photo-missing {% if card.selected.image %}hidden{% endif %}><strong>SuryaVets</strong><span>Image coming soon</span><small>Photo for this exact pack</small></span>
     </a>
     <span class="store-product-card__sale" data-card-badge {% if not card.selected.sale %}hidden{% endif %}>{% if card.selected.discount %}{{ card.selected.discount }}% OFF{% else %}Sale{% endif %}</span>
@@ -12,16 +12,18 @@
   <small data-card-family-note {% if not card.selected.family_reference %}hidden{% endif %}>Family reference image · selected size may differ</small>
   <div class="store-product-card__body">
     <p class="store-product-card__eyebrow">{% if product.brand %}{{ product.brand.name }}{% else %}Surya Vets{% endif %}{% if product.product_type %} · {{ product.product_type.name }}{% endif %}</p>
-    <h3><a href="{% url 'shop:product_detail' product.slug %}">{{ product.family_name|default:product.name }}</a></h3>
-    <p class="sv-card__stock" data-card-stock>{% if card.selected.available %}In stock{% else %}{{ card.selected.reason }}{% endif %}</p>
+    <h3 id="product-card-{{ product.pk }}-title"><a href="{% url 'shop:product_detail' product.slug %}">{{ product.family_name|default:product.name }}</a></h3>
+    <p class="sv-card__pack" data-card-selected>{% if card.selected.variant %}{{ card.selected.variant.name }}{% else %}Exact pack shown on product page{% endif %}</p>
+    <p class="sv-card__stock{% if not card.selected.available %} is-unavailable{% endif %}" data-card-stock aria-live="polite">{% if card.selected.available %}Available{% else %}Currently unavailable{% endif %}</p>
+    {% if card.selected.available %}
     <form class="sv-card__purchase" method="post" action="{% url 'shop:add_to_cart' product.pk %}" data-card-form>
       {% csrf_token %}<input type="hidden" name="next" value="{{ request.get_full_path }}">
       {% if card.choices %}<fieldset class="sv-card__sizes"><legend>Choose size</legend><div class="sv-card__chips">{% for option in card.choices|slice:':3' %}{% include 'includes/card_variant.html' %}{% endfor %}</div>{% if card.choices|length > 3 %}<details><summary>More sizes ({{ card.choices|length|add:'-3' }})</summary><div class="sv-card__chips">{% for option in card.choices|slice:'3:' %}{% include 'includes/card_variant.html' %}{% endfor %}</div></details>{% endif %}</fieldset>{% endif %}
-      <div class="sv-card__price-block" aria-live="polite" aria-atomic="true"><div class="store-product-card__price"><strong>{% if card.multiple and card.selected.available %}<small data-card-from>From </small>{% endif %}<span data-card-price>{% if card.selected.available %}₹{{ card.selected.price|money }}{% else %}Currently unavailable{% endif %}</span></strong><del data-card-regular {% if not card.selected.sale %}hidden{% endif %}>₹{{ card.selected.regular|money }}</del></div><p class="sv-card__saving" data-card-saving {% if not card.selected.sale %}hidden{% endif %}>You save ₹{{ card.selected.saving|money }}</p><p class="sv-card__selected" data-card-selected>{% if card.selected.variant and card.selected.available %}{{ card.selected.variant.name }} selected{% endif %}</p></div>
+      <div class="sv-card__price-block" aria-live="polite" aria-atomic="true"><div class="store-product-card__price"><strong>{% if card.multiple and card.selected.available %}<small data-card-from>From </small>{% endif %}<span data-card-price>{% if card.selected.available %}₹{{ card.selected.price|money }}{% else %}Currently unavailable{% endif %}</span></strong><del data-card-regular {% if not card.selected.sale %}hidden{% endif %}>₹{{ card.selected.regular|money }}</del></div><p class="sv-card__saving" data-card-saving {% if not card.selected.sale %}hidden{% endif %}>You save ₹{{ card.selected.saving|money }}</p></div>
       <input type="hidden" name="quantity" value="1">
       <div class="sv-card__actions"><button type="submit" class="sv-card__add" data-card-add {% if not card.selected.available %}disabled{% endif %}>Add to Cart</button></div>
-    </form>
-    <a class="sv-card__details" href="{% url 'shop:product_detail' product.slug %}">View product</a>
+    </form>{% endif %}
+    <a class="sv-card__details{% if not card.selected.available %} sv-card__details--primary{% endif %}" href="{% url 'shop:product_detail' product.slug %}">View details</a>
     <noscript><p>Open the product to select a pack and review its current price.</p><a href="{% url 'shop:product_detail' product.slug %}">Choose size</a><style>.sv-card__purchase{display:none}</style></noscript>
   </div>
 </article>

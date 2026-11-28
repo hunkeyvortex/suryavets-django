@@ -8,7 +8,7 @@ from unittest.mock import patch
 
 from django.core.management import call_command
 from django.core.management.base import CommandError
-from django.test import TestCase
+from django.test import TestCase, override_settings
 from django.urls import reverse
 
 from shop.management.commands.import_shopify_products import Command as Importer
@@ -16,6 +16,10 @@ from shop.models import Cart, CartItem, Category, Order, OrderItem, Product, Pro
 from shop.services.pricing import export_prices
 
 
+from shop.testing_approval import approve_sale
+from shop.testing_delivery import TEST_DELIVERY_POLICY
+
+@override_settings(SURYAVETS_DELIVERY_POLICY=TEST_DELIVERY_POLICY)
 class ExactPricingTests(TestCase):
     def setUp(self):
         self.category = Category.objects.create(name='Dog')
@@ -122,6 +126,7 @@ class ExactPricingTests(TestCase):
     def test_filters_and_sorting_use_displayed_selling_price_not_compare_at(self):
         self.product.selling_price = Decimal('95.00'); self.product.save()
         other = Product.objects.create(name='Second price', category=self.category, base_price='100.00', selling_price='100.00', stock_quantity=5)
+        approve_sale(self.product); approve_sale(other)
         response = self.client.get(reverse('shop:category_list'), {'max_price': '96', 'sort': 'price_low'})
         self.assertEqual(list(response.context['products']), [self.product])
         response = self.client.get(reverse('shop:category_list'), {'sort': 'price_low'})
@@ -130,6 +135,7 @@ class ExactPricingTests(TestCase):
         self.assertEqual(list(response.context['products']), [other, self.product])
 
     def test_legacy_price_filters_match_model_rounding(self):
+        approve_sale(self.product)
         response = self.client.get(reverse('shop:category_list'), {'min_price': '95.45', 'max_price': '95.45'})
         self.assertEqual(list(response.context['products']), [self.product])
 
@@ -142,16 +148,20 @@ class ExactPricingTests(TestCase):
 
     def test_selected_variant_is_priced_on_server_and_snapshotted_at_checkout(self):
         self.variant.selling_price = Decimal('95.00'); self.variant.save()
+        approve_sale(self.product)
         self.client.post(reverse('shop:add_to_cart', args=[self.product.pk]),
             {'variant_id': self.variant.pk, 'quantity': 2, 'price': '0.01'})
         self.assertEqual(CartItem.objects.get().total_price, Decimal('190.00'))
-        token = self.client.get(reverse('shop:checkout')).context['checkout_token']
-        response = self.client.post(reverse('shop:checkout'), {
-            'checkout_token': token,
+        checkout_data = {
             'email': 'guest@example.com', 'phone': '9999999999', 'shipping_name': 'Guest Customer',
             'shipping_address_line_1': '1 Test Street', 'shipping_city': 'Mumbai',
             'shipping_state': 'Maharashtra', 'shipping_postal_code': '400001',
             'billing_same_as_shipping': 'on', 'payment_method': 'cash_on_delivery', 'terms': 'on',
+        }
+        token = self.client.post(reverse('shop:checkout'), {**checkout_data, 'action': 'review_delivery'}).context['checkout_token']
+        response = self.client.post(reverse('shop:checkout'), {
+            'checkout_token': token,
+            **checkout_data,
         }, follow=True)
         self.assertEqual(response.status_code, 200)
         self.assertEqual(OrderItem.objects.get().unit_price, Decimal('95.00'))
@@ -160,6 +170,7 @@ class ExactPricingTests(TestCase):
     def test_product_page_starts_with_an_available_variant_and_its_exact_price(self):
         self.variant.stock_quantity = 0; self.variant.save()
         available = ProductVariant.objects.create(product=self.product, name='60ML', price_override='200', selling_price='180', stock_quantity=3)
+        approve_sale(self.product)
         response = self.client.get(reverse('shop:product_detail', args=[self.product.slug]))
         self.assertEqual(response.context['selected_variant'], available)
         self.assertEqual(response.context['display_price'], Decimal('180'))
@@ -168,6 +179,7 @@ class ExactPricingTests(TestCase):
     def test_product_card_renders_real_prices_without_placeholder_rating(self):
         self.product.base_price = Decimal('2070'); self.product.selling_price = Decimal('1863'); self.product.save()
         self.variant.price_override = Decimal('2070'); self.variant.selling_price = Decimal('1863'); self.variant.save()
+        approve_sale(self.product)
         response = self.client.get(reverse('shop:category_list'))
         self.assertContains(response, '₹1,863.00')
         self.assertContains(response, '₹2,070.00')

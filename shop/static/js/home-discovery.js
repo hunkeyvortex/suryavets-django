@@ -1,4 +1,14 @@
 (() => {
+  // Preview images are presentation-only. Never attach purchasing controls or
+  // substitute a different product/pack when an exact photograph fails.
+  document.querySelectorAll('[data-featured-preview]').forEach(card => {
+    const photo = card.querySelector('[data-preview-image]');
+    const fallback = card.querySelector('[data-preview-photo-missing]');
+    if (!photo || !fallback) return;
+    const showFallback = () => { photo.hidden = true; fallback.hidden = false; };
+    photo.addEventListener('error', showFallback);
+    if (!photo.getAttribute('src') || (photo.complete && !photo.naturalWidth)) showFallback();
+  });
   document.querySelectorAll('[data-home-tabs]').forEach(section => {
     const tabs = [...section.querySelectorAll('[data-home-tab]')];
     const select = tab => {

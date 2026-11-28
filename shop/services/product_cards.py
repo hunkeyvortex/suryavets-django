@@ -32,7 +32,7 @@ def product_card(product):
 
 def _choice(item, photo, variant):
     from .purchasing import purchase_state
-    state = purchase_state(variant.product if variant else item, variant)
+    state = purchase_state(variant.product if variant else item, variant, presentation=True)
     price, regular = item.current_price, item.original_price
     saving = max(Decimal(0), regular - price) if state.allowed else Decimal(0)
     tracked = variant is not None or item.track_inventory

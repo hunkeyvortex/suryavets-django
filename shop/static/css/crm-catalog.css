@@ -84,6 +84,7 @@
 .catalog-pack-list .button { white-space:nowrap; font-size:12px; }
 .catalog-compact { max-width:720px; }
 .catalog-compact h2 { margin-top:20px; overflow-wrap:anywhere; }
+.media-source-reference, .media-storage-reference, .media-storage-reference code { min-width:0; overflow-wrap:anywhere; word-break:break-word; }
 @media(max-width:1150px) { .catalog-editor-layout { grid-template-columns:minmax(0,1fr); } .catalog-editor-aside { position:static; } .catalog-gallery { grid-template-columns:repeat(4,minmax(0,1fr)); } .catalog-table th:first-child { width:35%; } .catalog-thumb { flex-basis:44px; height:52px; } }
 @media(max-width:760px) {
   .catalog-hero { padding:24px; flex-direction:column; align-items:flex-start; }

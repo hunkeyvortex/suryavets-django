@@ -20,7 +20,9 @@ from .models import (
     ProductImage, Banner, Cart, CartItem
 )
 from .services.cart import cart_items, cart_totals, get_cart
-from .forms import AddressForm, CheckoutForm, EmailLoginForm, RegistrationForm
+from .forms import AddressForm, CheckoutForm, EmailLoginForm, MobileLoginForm, RegistrationForm
+from .services.throttling import allowed
+from django.views.decorators.debug import sensitive_post_parameters
 from .models import CustomerAddress, Order, OrderItem
 
 def index(request):
@@ -316,6 +318,18 @@ def remove_from_cart(request, item_id):
     cart_item.delete()
     return redirect('shop:cart')
 
+
+@require_POST
+@transaction.atomic
+def clear_cart(request):
+    cart = get_cart(request, create=False)
+    if cart:
+        cart = Cart.objects.select_for_update().get(pk=cart.pk)
+        cart.items.all().delete()
+        request.session.pop('checkout_coupon', None)
+        messages.success(request, 'Your cart has been cleared.')
+    return redirect('shop:cart')
+
 def render_checkout(request, cart, form, items, code='', *, token=None, status=200, coupon_message=''):
     from .services.purchasing import cart_issues
     problems = cart_issues(items)
@@ -326,19 +340,32 @@ def render_checkout(request, cart, form, items, code='', *, token=None, status=2
             'purchase_issues': problems, **cart_totals(items)})
     coupon_error = ''
     try:
-        pricing = checkout_totals(items, code)
+        postal_code = (form.data.get('shipping_postal_code', '') if form.is_bound else form.initial.get('shipping_postal_code', ''))
+        pricing = checkout_totals(items, code, postal_code=postal_code)
     except CouponError as error:
         coupon_error = str(error)
-        pricing = checkout_totals(items)
+        pricing = checkout_totals(items, postal_code=postal_code)
     if request.method == 'POST' and request.POST.get('action') in ('apply_coupon', 'remove_coupon'):
         if pricing['coupon']:
             request.session['checkout_coupon'] = {'cart': str(cart.pk), 'code': pricing['coupon'].code}
         else:
             request.session.pop('checkout_coupon', None)
+    delivery = pricing['delivery_quote']
+    payment_choices = []
+    if delivery.serviceable and delivery.cod_allowed:
+        payment_choices.append(('cash_on_delivery', 'Cash on Delivery (COD)'))
+    from .services.payments import enabled as online_payments_enabled
+    if delivery.serviceable and online_payments_enabled():
+        payment_choices.append(('online', 'Online Payment'))
+    if list(form.fields['payment_method'].choices) != payment_choices:
+        form.fields['payment_method'].choices = payment_choices
+        form.fields['payment_method'].widget = form.fields['payment_method'].widget.__class__(choices=payment_choices)
+        form.fields['payment_method'].required = bool(payment_choices)
     return render(request, 'checkout_new.html', {'form': form, 'cart_items': items,
         'checkout_token': token if token is not None else review_token(cart, items, pricing=pricing),
         'coupon_error': coupon_error, 'coupon_message': coupon_message,
-        'saved_addresses': request.user.addresses.all() if request.user.is_authenticated else [], **pricing}, status=status)
+        'saved_addresses': request.user.addresses.all() if request.user.is_authenticated else [],
+        'delivery_ready': delivery.serviceable, 'payment_available': bool(payment_choices), **pricing}, status=status)
 
 
 @never_cache
@@ -377,10 +404,29 @@ def checkout(request):
                 initial[checkbox] = checkbox in request.POST
             code = '' if action == 'remove_coupon' else request.POST.get('coupon_code', '').strip().upper()
             initial['coupon_code'] = code
-            form = CheckoutForm(initial=initial)
+            form = CheckoutForm(initial=initial, require_terms=False, payment_choices=[])
             message = 'Coupon removed.' if action == 'remove_coupon' else ('Enter a coupon code to apply it.' if not code else '')
             return render_checkout(request, cart, form, items, code, coupon_message=message)
-        form = CheckoutForm(request.POST)
+        if action == 'review_delivery':
+            form = CheckoutForm(request.POST, require_terms=False, payment_choices=[])
+            if form.is_valid():
+                pricing = checkout_totals(items, form.cleaned_data.get('coupon_code', ''),
+                    postal_code=form.cleaned_data['shipping_postal_code'])
+                if not pricing['delivery_quote'].serviceable:
+                    form.add_error('shipping_postal_code', pricing['delivery_quote'].message)
+                else:
+                    choices = [('cash_on_delivery', 'Cash on Delivery (COD)')] if pricing['delivery_quote'].cod_allowed else []
+                    from .services.payments import enabled as online_payments_enabled
+                    if online_payments_enabled():
+                        choices.append(('online', 'Online Payment'))
+                    form = CheckoutForm(initial=request.POST.dict(), payment_choices=choices)
+            return render_checkout(request, cart, form, items, request.POST.get('coupon_code', ''))
+        preliminary = cart_totals(items, request.POST.get('shipping_postal_code', ''))['delivery_quote']
+        choices = [('cash_on_delivery', 'Cash on Delivery (COD)')] if preliminary.serviceable and preliminary.cod_allowed else []
+        from .services.payments import enabled as online_payments_enabled
+        if preliminary.serviceable and online_payments_enabled():
+            choices.append(('online', 'Online Payment'))
+        form = CheckoutForm(request.POST, payment_choices=choices)
         if form.is_valid():
             try:
                 order = place_order(cart, request.user, request.POST.get('checkout_token'), form.cleaned_data)
@@ -396,7 +442,9 @@ def checkout(request):
                     return redirect('shop:payment', order_id=order.pk)
                 return redirect('shop:order_confirmation', order_id=order.pk)
     else:
-        form = CheckoutForm(initial=initial)
+        preliminary = checkout_totals(items, selected_code, postal_code=initial.get('shipping_postal_code', ''))['delivery_quote']
+        choices = [('cash_on_delivery', 'Cash on Delivery (COD)')] if preliminary.serviceable and preliminary.cod_allowed else []
+        form = CheckoutForm(initial=initial, require_terms=preliminary.serviceable, payment_choices=choices)
     items = list(cart_items(cart))
     return render_checkout(request, cart, form, items, request.POST.get('coupon_code', '') if request.method == 'POST' else selected_code)
 
@@ -445,18 +493,23 @@ def account_next(request):
     target = request.POST.get('next') or request.GET.get('next', '')
     if not url_has_allowed_host_and_scheme(target, allowed_hosts={request.get_host()}, require_https=request.is_secure()):
         return reverse('shop:profile')
-    if urlsplit(target).path in [reverse('shop:login'), reverse('shop:register'), reverse('shop:logout')]:
+    if urlsplit(target).path in [reverse('shop:login'), reverse('shop:legacy_login'), reverse('shop:register'), reverse('shop:logout')]:
         return reverse('shop:profile')
     return target
 
 
 @never_cache
-def login_view(request):
+@sensitive_post_parameters('password')
+def login_view(request, legacy=False):
     target = account_next(request)
     if request.user.is_authenticated:
         return redirect(target)
-    form = EmailLoginForm(request, data=request.POST if request.method == 'POST' else None)
-    if request.method == 'POST' and form.is_valid():
+    form = (EmailLoginForm if legacy else MobileLoginForm)(request, data=request.POST if request.method == 'POST' else None)
+    valid = request.method == 'POST' and form.is_valid()
+    if request.method == 'POST' and not allowed(request, 'customer-login', limit=15):
+        form.add_error(None, 'Too many sign-in attempts. Please try again later.')
+        valid = False
+    if valid:
         try:
             merge_guest_cart(request, form.get_user())
         except (CartMergeError, OperationalError) as exc:
@@ -464,15 +517,20 @@ def login_view(request):
         else:
             login(request, form.get_user())
             return redirect(target)
-    return render(request, 'auth_login.html', {'form': form, 'next': target})
+    return render(request, 'auth_login.html', {'form': form, 'next': target, 'legacy': legacy})
 
 @never_cache
+@sensitive_post_parameters('password1', 'password2')
 def register_view(request):
     target = account_next(request)
     if request.user.is_authenticated:
         return redirect(target)
     form = RegistrationForm(request.POST or None)
-    if request.method == 'POST' and form.is_valid():
+    valid = request.method == 'POST' and form.is_valid()
+    if request.method == 'POST' and not allowed(request, 'customer-register', limit=5):
+        form.add_error(None, 'Too many registration attempts. Please try again later.')
+        valid = False
+    if valid:
         try:
             with transaction.atomic():
                 user = form.save()

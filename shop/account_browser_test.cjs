@@ -9,10 +9,10 @@ const path = require('node:path');
   try {
     const buyerContext = await browser.newContext();
     const buyer = await buyerContext.newPage();
-    await buyer.goto(origin + '/login/');
+    await buyer.goto(origin + '/login/legacy-email/');
     await buyer.locator('.auth-form').getByLabel('Email address', {exact:true}).fill('account-browser@example.com');
     await buyer.getByLabel('Password', {exact:true}).fill('Account-fixture-921!');
-    await buyer.getByRole('button', {name:'Sign in', exact:true}).click();
+    await buyer.getByRole('button', {name:'Log In', exact:true}).click();
     await buyer.waitForURL('**/account/');
     for (const width of [320,360,375,390,412,430,768,1024,1440]) {
       await buyer.setViewportSize({width, height:900});
@@ -22,9 +22,13 @@ const path = require('node:path');
         assert.equal(await buyer.locator('.customer-nav').count(), 0);
         assert.equal(await buyer.getByRole('link', {name:'Back to My Account', exact:true}).count(), route === '/account/' ? 0 : 1);
         assert(await buyer.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), `Account overflow ${width}: ${route}`);
-        if (process.env.SURYA_BROWSER_ARTIFACTS && [320,390,1440].includes(width) && [ '/account/', `/account/orders/${order}/` ].includes(route)) {
+        const evidenceWidths = [320,390,430,768,1024,1440];
+        const evidenceRoutes = ['/account/', `/account/orders/${order}/`];
+        const additionalEvidence = [390,1440].includes(width) && ['/account/orders/', '/account/addresses/', '/account/wishlist/'].includes(route);
+        if (process.env.SURYA_BROWSER_ARTIFACTS && ((evidenceWidths.includes(width) && evidenceRoutes.includes(route)) || additionalEvidence)) {
           fs.mkdirSync(process.env.SURYA_BROWSER_ARTIFACTS, {recursive:true});
-          await buyer.locator('.customer-area').screenshot({path:path.join(process.env.SURYA_BROWSER_ARTIFACTS, `account-${route === '/account/' ? 'dashboard' : 'order'}-${width}.png`)});
+          const name = route === '/account/' ? 'dashboard' : route === '/account/orders/' ? 'orders' : route.includes('/addresses/') ? 'addresses' : route.includes('/wishlist/') ? 'wishlist' : 'order';
+          await buyer.locator('.customer-area').screenshot({path:path.join(process.env.SURYA_BROWSER_ARTIFACTS, `account-${name}-${width}.png`)});
         }
       }
     }

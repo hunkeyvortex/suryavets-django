@@ -12,11 +12,14 @@ from shop.models import CartItem, Order, OrderItem, OrderNotification, PaymentAt
 from shop.services.payments import initialize, verify_captured, PaymentError, enabled
 from shop.services.notifications import deliver_pending
 from shop.test_checkout import CHECKOUT_DATA
+from shop.testing_approval import approve_sale
+from shop.testing_delivery import TEST_DELIVERY_POLICY
 
 TEST_CONFIG = dict(RAZORPAY_ENABLED=True, RAZORPAY_KEY_ID='rzp_test_fixture', RAZORPAY_KEY_SECRET='fixture-secret',
     RAZORPAY_WEBHOOK_SECRET='fixture-webhook', ORDER_EMAIL_ENABLED=True, ORDER_EMAIL_AUTO_SEND=True,
     ORDER_NOTIFICATION_EMAIL='admin@example.com', PUBLIC_SITE_URL='https://store.example.com',
-    MAILERS={'default': {'BACKEND': 'django.core.mail.backends.locmem.EmailBackend'}})
+    MAILERS={'default': {'BACKEND': 'django.core.mail.backends.locmem.EmailBackend'}},
+    SURYAVETS_DELIVERY_POLICY=TEST_DELIVERY_POLICY)
 
 
 @override_settings(**TEST_CONFIG)
@@ -28,9 +31,10 @@ class PurchaseFlowTests(TestCase):
         self.product = Product.objects.create(name='Verified food', category=Category.objects.create(name='Dog'), base_price='3500')
         self.small = ProductVariant.objects.create(product=self.product, name='1.5 KG', selling_price='1050', stock_quantity=10)
         self.pack = ProductVariant.objects.create(product=self.product, name='5 KG', sku='EXACT-5KG', selling_price='2950', stock_quantity=3)
+        approve_sale(self.product)
         self.add_url = reverse('shop:add_to_cart', args=[self.product.pk])
         self.client.post(self.add_url, {'variant_id': self.pack.pk, 'quantity': 1})
-        self.token = self.client.get(reverse('shop:checkout')).context['checkout_token']
+        self.token = self.client.post(reverse('shop:checkout'), {**CHECKOUT_DATA, 'action': 'review_delivery'}).context['checkout_token']
 
     def checkout(self, method='online'):
         return self.client.post(reverse('shop:checkout'), {**CHECKOUT_DATA, 'payment_method': method,

@@ -10,6 +10,8 @@ For the full list of settings and their values, see
 https://docs.djangoproject.com/en/6.1/ref/settings/
 """
 
+import hashlib
+import json
 import os
 from pathlib import Path
 
@@ -39,6 +41,8 @@ def env_bool(name, default=False):
 
 IS_RENDER = bool(os.environ.get('RENDER') or os.environ.get('RENDER_EXTERNAL_URL'))
 DEBUG = env_bool('DEBUG', default=not IS_RENDER)
+MAINTENANCE_MODE = env_bool('MAINTENANCE_MODE', default=False)
+DATABASE_RUNTIME_READ_ONLY = env_bool('DATABASE_RUNTIME_READ_ONLY', default=False)
 SECRET_KEY = os.environ.get('DJANGO_SECRET_KEY')
 if not SECRET_KEY:
     if not DEBUG:
@@ -65,6 +69,7 @@ INSTALLED_APPS = [
 ]
 
 MIDDLEWARE = [
+    'shop.seo.MaintenanceModeMiddleware',
     'shop.seo.IndexingMiddleware',
     'django.middleware.security.SecurityMiddleware',
     'django.contrib.sessions.middleware.SessionMiddleware',
@@ -109,7 +114,32 @@ DATABASE_URL = os.environ.get('DATABASE_URL')
 if DATABASE_URL:
     if dj_database_url is None:
         raise ImproperlyConfigured('Install dj-database-url before using DATABASE_URL.')
-    DATABASES = {'default': dj_database_url.config(conn_max_age=600, conn_health_checks=True)}
+    database_config = dj_database_url.config(
+        conn_max_age=600,
+        conn_health_checks=True,
+        ssl_require=not DEBUG,
+    )
+    if DATABASE_RUNTIME_READ_ONLY and database_config['ENGINE'] == 'django.db.backends.postgresql':
+        database_options = database_config.setdefault('OPTIONS', {})
+        existing_options = database_options.get('options', '')
+        if existing_options and not isinstance(existing_options, str):
+            raise ImproperlyConfigured('PostgreSQL connection options must be text.')
+        if (
+            'default_transaction_read_only' in existing_options
+            or 'application_name' in existing_options
+            or database_options.get('application_name')
+        ):
+            raise ImproperlyConfigured(
+                'DATABASE_URL must not override the maintenance read-only or application-name options.'
+            )
+        read_only_options = (
+            '-c default_transaction_read_only=on '
+            '-c application_name=suryavets-web-maintenance'
+        )
+        database_options['options'] = ' '.join(
+            value for value in (existing_options.strip(), read_only_options) if value
+        )
+    DATABASES = {'default': database_config}
 else:
     DATABASES = {'default': {'ENGINE': 'django.db.backends.sqlite3', 'NAME': BASE_DIR / 'db.sqlite3'}}
 
@@ -203,16 +233,46 @@ RAZORPAY_WEBHOOK_SECRET = os.environ.get('RAZORPAY_WEBHOOK_SECRET', '')
 DEFAULT_FROM_EMAIL = os.environ.get('DEFAULT_FROM_EMAIL', 'Surya Vets <noreply@localhost>')
 LOGIN_REDIRECT_URL = 'shop:profile'
 HOMEPAGE_MERCHANDISING_LIMIT = 12  # Manual picks per main section, clamped to 1–20.
+# Explicit, local-only visual preview. Re-check DEBUG and Render at the point
+# of use as well so tests or accidental environment overrides cannot expose it.
+FEATURED_PREVIEW_ENABLED = (
+    DEBUG and not IS_RENDER and env_bool('SURYAVETS_FEATURED_PREVIEW', default=False)
+)
 LOGOUT_REDIRECT_URL = 'shop:index'
 SITE_NOINDEX = env_bool('SITE_NOINDEX', default=True)
 ANALYTICS_EVENTS_ENABLED = env_bool('ANALYTICS_EVENTS_ENABLED', default=False)
+# Delivery is deliberately fail-closed. Each enabled PIN must be supplied by
+# the owner as reviewed JSON; an empty mapping enables no delivery area.
+try:
+    SURYAVETS_DELIVERY_POLICY = json.loads(os.environ.get('SURYAVETS_DELIVERY_POLICY_JSON', '{}'))
+except json.JSONDecodeError as error:
+    raise ImproperlyConfigured('SURYAVETS_DELIVERY_POLICY_JSON must be valid JSON.') from error
+if not isinstance(SURYAVETS_DELIVERY_POLICY, dict):
+    raise ImproperlyConfigured('SURYAVETS_DELIVERY_POLICY_JSON must be a JSON object keyed by PIN code.')
 PASSWORD_RESET_EMAIL_ENABLED = env_bool('PASSWORD_RESET_EMAIL_ENABLED', default=False)
 PASSWORD_RESET_TIMEOUT = 3600
+SMS_ENABLED = env_bool('SMS_ENABLED', default=False)
+SMS_PROVIDER = os.environ.get('SMS_PROVIDER', 'disabled')
+SMS_TWILIO_ACCOUNT_SID = os.environ.get('SMS_TWILIO_ACCOUNT_SID', '')
+SMS_TWILIO_AUTH_TOKEN = os.environ.get('SMS_TWILIO_AUTH_TOKEN', '')
+SMS_TWILIO_MESSAGING_SERVICE_SID = os.environ.get('SMS_TWILIO_MESSAGING_SERVICE_SID', '')
+SMS_OTP_TEMPLATE = os.environ.get('SMS_OTP_TEMPLATE', '')
 SESSION_COOKIE_HTTPONLY = True
 SESSION_COOKIE_SAMESITE = 'Lax'
 X_FRAME_OPTIONS = 'DENY'
 DATA_UPLOAD_MAX_MEMORY_SIZE = 2 * 1024 * 1024
 MEDIA_STORAGE_BACKEND = os.environ.get('MEDIA_STORAGE_BACKEND', 'django.core.files.storage.FileSystemStorage')
+CLOUDINARY_DELIVERY_CLOUD_NAME = os.environ.get('CLOUDINARY_DELIVERY_CLOUD_NAME', '').strip().lower()
+CLOUDINARY_INLINE_ALLOWLIST_ENABLED = DEBUG and not IS_RENDER
+CLOUDINARY_VERIFIED_PUBLIC_IDS_FILE = os.environ.get(
+    'CLOUDINARY_VERIFIED_PUBLIC_IDS_FILE',
+    'shop/data/cloudinary_verified_public_ids.json',
+)
+CLOUDINARY_VERIFIED_PUBLIC_IDS_SHA256 = os.environ.get(
+    'CLOUDINARY_VERIFIED_PUBLIC_IDS_SHA256',
+    'b91fb47735f24fd3ed8e151710103bdf8c286bc89ac3b843fe10b1f3fe8c2526',
+).strip().lower()
+CRM_MEDIA_UPLOADS_ENABLED = env_bool('CRM_MEDIA_UPLOADS_ENABLED', default=DEBUG)
 STORAGES['default']['BACKEND'] = MEDIA_STORAGE_BACKEND
 if MEDIA_STORAGE_BACKEND == 'cloudinary_storage.storage.MediaCloudinaryStorage':
     # Keep these after staticfiles so Django's collectstatic command is unchanged.
@@ -238,6 +298,14 @@ if MEDIA_STORAGE_BACKEND == 'storages.backends.s3.S3Storage':
     if not DEBUG and not STORAGES['default']['OPTIONS']['bucket_name']:
         raise ImproperlyConfigured('Set AWS_STORAGE_BUCKET_NAME for external media.')
 if not DEBUG:
+    if MAINTENANCE_MODE != DATABASE_RUNTIME_READ_ONLY:
+        raise ImproperlyConfigured(
+            'Production maintenance mode and the read-only database runtime must be enabled together.'
+        )
+    if os.environ.get('CLOUDINARY_VERIFIED_PUBLIC_IDS_JSON', '').strip():
+        raise ImproperlyConfigured(
+            'Inline Cloudinary verification IDs are not allowed in production; use the pinned manifest file.'
+        )
     if not ALLOWED_HOSTS or '*' in ALLOWED_HOSTS:
         raise ImproperlyConfigured('Set explicit DJANGO_ALLOWED_HOSTS for production.')
     if len(SECRET_KEY) < 50 or SECRET_KEY.startswith('django-insecure-'):
@@ -246,12 +314,46 @@ if not DEBUG:
         raise ImproperlyConfigured('Production requires a PostgreSQL DATABASE_URL.')
     if not HAS_WHITENOISE:
         raise ImproperlyConfigured('Install WhiteNoise for production static assets.')
+    verified_ids_path = Path(CLOUDINARY_VERIFIED_PUBLIC_IDS_FILE)
+    if not verified_ids_path.is_absolute():
+        verified_ids_path = BASE_DIR / verified_ids_path
+    try:
+        verified_ids_bytes = verified_ids_path.read_bytes()
+    except OSError as error:
+        raise ImproperlyConfigured(
+            'The packaged Cloudinary verification allowlist is missing or unreadable.'
+        ) from error
+    # Git may check text files out with CRLF on Windows and LF on Linux. Pin the
+    # allowlist's content while normalizing only that transport-level difference.
+    verified_ids_canonical_bytes = verified_ids_bytes.replace(b'\r\n', b'\n')
+    if hashlib.sha256(verified_ids_canonical_bytes).hexdigest() != CLOUDINARY_VERIFIED_PUBLIC_IDS_SHA256:
+        raise ImproperlyConfigured('The packaged Cloudinary verification allowlist checksum does not match.')
+    try:
+        verified_ids_payload = json.loads(verified_ids_bytes)
+    except (TypeError, ValueError) as error:
+        raise ImproperlyConfigured('The packaged Cloudinary verification allowlist is invalid JSON.') from error
+    if (
+        not isinstance(verified_ids_payload, list)
+        or not all(isinstance(value, str) for value in verified_ids_payload)
+        or len(verified_ids_payload) != 4700
+        or len(set(verified_ids_payload)) != 4700
+        or verified_ids_payload != sorted(verified_ids_payload)
+    ):
+        raise ImproperlyConfigured('The packaged Cloudinary verification allowlist is not canonical.')
+    if not CLOUDINARY_DELIVERY_CLOUD_NAME:
+        raise ImproperlyConfigured('Set CLOUDINARY_DELIVERY_CLOUD_NAME for verified media delivery.')
     from urllib.parse import urlsplit
     public_origin = urlsplit(PUBLIC_SITE_URL)
     if public_origin.scheme != 'https' or not public_origin.netloc or public_origin.path or public_origin.query or public_origin.fragment or public_origin.username:
         raise ImproperlyConfigured('PUBLIC_SITE_URL must be an HTTPS origin, without a path.')
-    if MEDIA_STORAGE_BACKEND == 'django.core.files.storage.FileSystemStorage' and not os.environ.get('PERSISTENT_MEDIA_ROOT'):
-        raise ImproperlyConfigured('Configure persistent/external media before production.')
+    if (
+        CRM_MEDIA_UPLOADS_ENABLED
+        and MEDIA_STORAGE_BACKEND == 'django.core.files.storage.FileSystemStorage'
+        and not os.environ.get('PERSISTENT_MEDIA_ROOT')
+    ):
+        raise ImproperlyConfigured(
+            'CRM media uploads require persistent/external storage in production.'
+        )
 if os.environ.get('PERSISTENT_MEDIA_ROOT'):
     MEDIA_ROOT = Path(os.environ['PERSISTENT_MEDIA_ROOT'])
 
@@ -264,3 +366,37 @@ if not DEBUG:
     SECURE_REFERRER_POLICY = 'same-origin'
     SECURE_HSTS_SECONDS = int(os.environ.get('SECURE_HSTS_SECONDS', '0'))
     SECURE_HSTS_INCLUDE_SUBDOMAINS = env_bool('SECURE_HSTS_INCLUDE_SUBDOMAINS', default=False)
+
+
+LOGGING = {
+    'version': 1,
+    'disable_existing_loggers': False,
+    'formatters': {
+        'production': {
+            'format': '{levelname} {asctime} {name} {message}',
+            'style': '{',
+        },
+    },
+    'handlers': {
+        'console': {
+            'class': 'logging.StreamHandler',
+            'formatter': 'production',
+        },
+    },
+    'root': {
+        'handlers': ['console'],
+        'level': os.environ.get('DJANGO_LOG_LEVEL', 'INFO'),
+    },
+    'loggers': {
+        'django.request': {
+            'handlers': ['console'],
+            'level': 'ERROR',
+            'propagate': False,
+        },
+        'django.security': {
+            'handlers': ['console'],
+            'level': 'WARNING',
+            'propagate': False,
+        },
+    },
+}

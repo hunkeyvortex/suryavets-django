@@ -22,10 +22,11 @@ def _categories_with_counts():
 
 def _product_queryset():
     from .services.purchasing import annotate_products
-    members = annotate_products(Product.objects.select_related('variant_family')).prefetch_related('variants', 'images')
-    return annotate_products(Product.objects.filter(is_active=True, variant_family__isnull=True)).select_related(
+    from .services.catalog_approval import prefetch_approval
+    members = prefetch_approval(annotate_products(Product.objects.select_related('variant_family'))).prefetch_related('images')
+    return prefetch_approval(annotate_products(Product.objects.filter(is_active=True, variant_family__isnull=True))).select_related(
         'category', 'subcategory', 'brand', 'product_type'
-    ).prefetch_related('images', 'pet_categories', 'variants', Prefetch('family_members', queryset=members)).order_by('-created_at')
+    ).prefetch_related('images', 'pet_categories', Prefetch('family_members', queryset=members)).order_by('-created_at')
 
 
 def _valid_decimal(value):
@@ -78,6 +79,7 @@ def _apply_catalog_controls(request, products, *, category=None, subcategory=Non
         'price_low': (F('catalog_price').asc(nulls_last=True), 'name'),
         'price_high': (F('catalog_price').desc(nulls_last=True), 'name'),
         'name': ('name',),
+        'name_desc': ('-name',),
         'featured': ('-is_featured', '-is_bestseller', '-created_at'),
     }
     return products.order_by(*ordering.get(sort, ordering['featured']), 'pk'), {
@@ -92,7 +94,8 @@ def _apply_catalog_controls(request, products, *, category=None, subcategory=Non
     }
 
 
-def _render_product_list(request, products, *, category=None, subcategory=None, title=None, search_query=''):
+def _render_product_list(request, products, *, category=None, subcategory=None, title=None,
+                         search_query='', is_search=False, brand_page=None):
     products, selected_filters = _apply_catalog_controls(
         request, products, category=category, subcategory=subcategory
     )
@@ -101,12 +104,18 @@ def _render_product_list(request, products, *, category=None, subcategory=None, 
     total_count = paginator.count  # cached; avoid a second identical COUNT query
     querystring = request.GET.copy()
     querystring.pop('page', None)
+    category_chips = []
+    if category:
+        category_chips = list(
+            category.children.filter(is_active=True).order_by('order', 'name')[:8]
+        )
     return render(request, 'catalog/product_list.html', {
         'categories': _categories_with_counts(),
         'brands': Brand.objects.filter(is_active=True).order_by('name'),
         'product_types': ProductType.objects.order_by('name'),
         'pet_categories': PetCategory.objects.filter(is_active=True).order_by('order', 'name'),
         'category': category,
+        'category_chips': category_chips,
         'subcategory': subcategory,
         'products': page_obj,
         'page_obj': page_obj,
@@ -115,6 +124,8 @@ def _render_product_list(request, products, *, category=None, subcategory=None, 
         'selected_filters': selected_filters,
         'catalog_title': title,
         'search_query': search_query,
+        'is_search': is_search,
+        'brand_page': brand_page,
         'querystring': querystring.urlencode(),
     })
 
@@ -122,6 +133,55 @@ def _render_product_list(request, products, *, category=None, subcategory=None, 
 def product_list(request):
     """Browse every active product."""
     return _render_product_list(request, _product_queryset())
+
+
+def category_discovery(request):
+    """Show real top-level catalogue destinations without inventing taxonomy."""
+    from .services.homepage import PET_ART
+
+    categories = list(
+        Category.objects.filter(is_active=True, parent__isnull=True)
+        .order_by('order', 'name')
+    )
+    catalogue = _product_queryset()
+    for category in categories:
+        ids = descendant_ids(category)
+        category.product_count = catalogue.filter(
+            Q(category_id__in=ids) | Q(collections__id__in=ids)
+        ).distinct().count()
+        category.card_image = PET_ART.get(category.slug, '')
+    return render(request, 'catalog/category_discovery.html', {
+        'discovery_categories': categories,
+    })
+
+
+def brand_list(request):
+    """Browse active brands using only stored names, images, and product counts."""
+    brands = Brand.objects.filter(is_active=True).annotate(
+        product_count=Count(
+            'products',
+            filter=Q(products__is_active=True, products__variant_family__isnull=True),
+            distinct=True,
+        )
+    ).filter(product_count__gt=0).order_by('-product_count', 'name')
+    paginator = Paginator(brands, 48)
+    page_obj = paginator.get_page(request.GET.get('page'))
+    return render(request, 'catalog/brand_list.html', {
+        'brands_page': page_obj,
+        'page_obj': page_obj,
+        'is_paginated': page_obj.has_other_pages(),
+    })
+
+
+def brand_detail(request, brand_slug):
+    """Use the shared product-listing experience for a verified brand."""
+    brand = get_object_or_404(Brand, slug=brand_slug, is_active=True)
+    return _render_product_list(
+        request,
+        _product_queryset().filter(brand=brand),
+        title=brand.name,
+        brand_page=brand,
+    )
 
 
 def category_detail(request, category_slug):
@@ -182,6 +242,7 @@ def product_search(request):
         products,
         title='Search results',
         search_query=query,
+        is_search=True,
     )
 
 
@@ -208,12 +269,22 @@ def product_detail(request, product_slug):
     variants = sorted(buying_variants(product), key=lambda v:(v.display_order,v.name,v.pk))
     from .services.variants import variant_options
     options = variant_options(product, variants)
+    from .services.featured_preview import is_preview_product
+    preview_only_page = is_preview_product(requested_product)
+    if preview_only_page:
+        for option in options:
+            option['available'] = False
+            option['reason'] = 'Preview only — not available for purchase.'
     from .services.purchasing import purchase_state
     eligible = [o['variant'] for o in options if o['available']]
-    selected_variant = next(iter(eligible), None)
+    requested_packs = [v for v in variants if v.product_id == requested_product.pk]
+    # Keep a uniquely identified requested pack selected for presentation even
+    # when purchasing is intentionally disabled (for example, local featured
+    # previews). This makes its exact verified photo and recorded price visible
+    # without weakening the server-side purchase decision.
+    selected_variant = requested_packs[0] if len(requested_packs) == 1 else next(iter(eligible), None)
     selection_error = ''
     if requested_product.pk != product.pk:
-        requested_packs = [v for v in variants if v.product_id == requested_product.pk]
         selected_variant = requested_packs[0] if len(requested_packs) == 1 else None
         if selected_variant is None:
             selection_error = 'Please choose an exact pack for this product. No other size has been selected.'
@@ -224,9 +295,9 @@ def product_detail(request, product_slug):
             selection_error = 'The requested pack is unavailable or does not belong to this family. No size has been substituted.'
     priced_item = selected_variant or product
     saving = max(Decimal(0), priced_item.original_price - priced_item.current_price)
-    buying_allowed = purchase_state(selected_variant.product, selected_variant).allowed if selected_variant else (not variants and not selection_error and purchase_state(product).allowed)
+    buying_allowed = False if preview_only_page else (purchase_state(selected_variant.product, selected_variant).allowed if selected_variant else (not variants and not selection_error and purchase_state(product).allowed))
     chosen = next((o for o in options if o['variant'] == selected_variant), None)
-    if selected_variant and not buying_allowed:
+    if selected_variant and not buying_allowed and not preview_only_page:
         selection_error = 'The requested pack cannot currently be purchased. Choose another pack explicitly if suitable.'
     from .services.pack_images import product_photos, family_photo
     primary = next(iter(chosen['photos']), None) if chosen else (next(iter(product_photos(product)), None) if not variants and not selection_error else None)

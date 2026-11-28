@@ -3,12 +3,14 @@ from django.contrib.auth import get_user_model
 from django.test import Client, TestCase
 from django.urls import reverse
 from .models import Cart, CartItem, Category, Product, ProductVariant
+from shop.test_purchase_authorization import approve_fixture
 
 
 class CartAutosaveTests(TestCase):
     def setUp(self):
         self.product = Product.objects.create(name='Food', category=Category.objects.create(name='Dog'), base_price=100, stock_quantity=10)
         self.pack = ProductVariant.objects.create(product=self.product, name='3 KG', selling_price=90, stock_quantity=8)
+        approve_fixture(self.product)
         self.client.post(reverse('shop:add_to_cart', args=[self.product.pk]), {'variant_id': self.pack.pk})
         self.item = CartItem.objects.get()
         self.url = reverse('shop:update_cart_item', args=[self.item.pk])
@@ -22,8 +24,8 @@ class CartAutosaveTests(TestCase):
         data = response.json()
         self.assertTrue(data['ok'])
         self.assertEqual(data['subtotal'], '₹270.00')
-        self.assertEqual(data['shipping'], '₹50.00')
-        self.assertEqual(data['total'], '₹320.00')
+        self.assertEqual(data['shipping'], 'Calculated at checkout')
+        self.assertEqual(data['total'], '₹270.00')
         self.assertEqual(data['total_items'], 3)
         self.assertEqual(data['items'][0]['quantity'], 3)
         self.assertEqual(data['items'][0]['unit_price'], '₹90.00')
@@ -32,13 +34,14 @@ class CartAutosaveTests(TestCase):
         self.assertEqual(self.item.quantity, 3)
         self.assertEqual(self.item.product_variant, self.pack)
 
-    def test_shipping_threshold_updates_in_both_directions(self):
+    def test_cart_never_claims_final_shipping_without_address(self):
         data = self.update(6).json()
-        self.assertTrue(data['free_delivery'])
+        self.assertFalse(data['free_delivery'])
+        self.assertFalse(data['delivery_calculated'])
         self.assertEqual(data['total'], '₹540.00')
         data = self.update(1).json()
         self.assertFalse(data['free_delivery'])
-        self.assertEqual(data['delivery_remaining'], '₹409.00')
+        self.assertEqual(data['delivery_remaining'], '')
 
     def test_overstock_preserves_quantity_and_returns_current_snapshot(self):
         self.update(3)
@@ -46,7 +49,7 @@ class CartAutosaveTests(TestCase):
         self.assertEqual(response.status_code, 400)
         self.assertFalse(response.json()['ok'])
         self.assertEqual(response.json()['items'][0]['quantity'], 3)
-        self.assertEqual(response.json()['total'], '₹320.00')
+        self.assertEqual(response.json()['total'], '₹270.00')
 
     def test_invalid_quantities_do_not_mutate_or_remove_items(self):
         for value in ('', 'abc', '1.5', 0, -1, 10001):
@@ -96,6 +99,8 @@ class CartAutosaveTests(TestCase):
         CartItem.objects.create(cart=self.item.cart, product=other, quantity=2)
         self.pack.selling_price = Decimal('89.95')
         self.pack.save()
+        approve_fixture(self.product)
+        approve_fixture(other)
         data = self.update(2).json()
         self.assertEqual(data['subtotal'], '₹219.80')
         self.assertEqual(data['total_items'], 4)

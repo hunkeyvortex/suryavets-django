@@ -13,10 +13,11 @@
   sameAddress.addEventListener('change', updateBilling);
   updateBilling();
   const initiallyDisabled = button.disabled;
+  const initialText = button.textContent;
   form.addEventListener('submit', event => {
     if (event.submitter && event.submitter.value !== 'place_order') return;
     button.disabled = true;
-    button.textContent = 'Placing order…';
+    button.textContent = event.submitter?.value === 'place_order' ? 'Placing order…' : 'Reviewing delivery…';
   });
-  window.addEventListener('pageshow', () => { button.disabled = initiallyDisabled; button.textContent = 'Place order'; });
+  window.addEventListener('pageshow', () => { button.disabled = initiallyDisabled; button.textContent = initialText; });
 })();

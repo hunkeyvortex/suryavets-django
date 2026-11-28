@@ -1,7 +1,7 @@
 from decimal import Decimal
 
 from django.contrib.auth import get_user_model
-from django.test import TestCase
+from django.test import TestCase, override_settings
 from django.urls import reverse
 
 from .models import Brand, Category, Order, OrderItem, PetCategory, Product, ProductVariant, Subcategory
@@ -110,15 +110,23 @@ class StorefrontLayoutTests(TestCase):
 
         self.assertEqual(response.status_code, 200)
         self.assertTemplateUsed(response, 'base_shared.html')
-        self.assertContains(response, 'Free delivery on orders above ₹499')
+        self.assertContains(response, 'Delivery availability and charges are confirmed from your PIN code at checkout')
         self.assertContains(response, 'id="primary-navigation"')
-        self.assertContains(response, 'Join our email list')
+        self.assertContains(response, 'Stay in the loop')
+        self.assertContains(response, 'Healthy Pets. Happier Lives.')
+        self.assertContains(response, 'Pet food, healthcare and everyday essentials.')
+        self.assertContains(response, 'data-campaign-slide', count=3)
         self.assertContains(response, 'data-hero-slider')
-        self.assertContains(response, 'Genuine Products')
+        self.assertContains(response, 'Delivery information')
+        self.assertContains(response, 'Here to help')
         self.assertNotContains(response, 'id="best-sellers"')
         self.assertNotContains(response, 'Why Choose Surya Vets?')
 
 
+@override_settings(SURYAVETS_DELIVERY_POLICY={
+    '400001': {'delivery_enabled': True, 'cod_enabled': True,
+               'shipping_fee': '50.00', 'free_shipping_threshold': '499.00'}
+})
 class CatalogViewTests(TestCase):
     def setUp(self):
         self.category = Category.objects.create(name='Dog Care')
@@ -136,6 +144,9 @@ class CatalogViewTests(TestCase):
             is_featured=True,
         )
         self.product.pet_categories.add(self.pet_category)
+
+        from shop.testing_approval import approve_sale
+        approve_sale(self.product)
 
     def test_all_products_page_is_database_backed(self):
         response = self.client.get(reverse('shop:category_list'))
@@ -204,13 +215,16 @@ class CatalogViewTests(TestCase):
 
     def test_guest_checkout_creates_a_pending_order_and_clears_the_cart(self):
         self.client.post(reverse('shop:add_to_cart', args=[self.product.id]), {'quantity': 2})
-        token = self.client.get(reverse('shop:checkout')).context['checkout_token']
-        response = self.client.post(reverse('shop:checkout'), {
-            'checkout_token': token,
+        review_data = {
             'email': 'guest@example.com', 'phone': '9999999999', 'shipping_name': 'Guest Customer',
             'shipping_address_line_1': '1 Test Street', 'shipping_city': 'Mumbai',
             'shipping_state': 'Maharashtra', 'shipping_postal_code': '400001',
             'billing_same_as_shipping': 'on', 'payment_method': 'cash_on_delivery', 'terms': 'on',
+        }
+        token = self.client.post(reverse('shop:checkout'), {**review_data, 'action': 'review_delivery'}).context['checkout_token']
+        response = self.client.post(reverse('shop:checkout'), {
+            'checkout_token': token,
+            **review_data,
         }, follow=True)
 
         self.assertEqual(response.status_code, 200)

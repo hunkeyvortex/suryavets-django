@@ -2,9 +2,9 @@
 {% if selection_error %}<p class="notice" role="status" data-selection-error>{{ selection_error }}</p>{% endif %}
 <p class="product-summary__sku">SKU: <span data-product-sku>{{ selected_variant.sku|default:product.sku|default:'Not supplied' }}</span></p>
 <div class="buying-price" aria-live="polite">
-  <strong data-product-price>{% if buying_in_stock %}₹{{ display_price|money }}{% else %}Currently unavailable{% endif %}</strong>
-  <div data-product-compare-wrap {% if not buying_in_stock or display_regular_price <= display_price %}hidden{% endif %}>MRP <del data-product-compare>₹{{ display_regular_price|money }}</del> <span class="buying-discount" data-product-discount>{% if selected_option %}{{ selected_option.discount }}% OFF{% endif %}</span></div>
-  <p class="buying-saving" data-product-saving {% if not buying_in_stock or not selected_option.saving %}hidden{% endif %}>You save ₹{{ selected_option.saving|money }} on MRP</p>
+  <strong data-product-price>{% if buying_in_stock and display_price > 0 %}₹{{ display_price|money }}{% else %}Currently unavailable{% endif %}</strong>
+  <div data-product-compare-wrap {% if not selected_variant or display_regular_price <= display_price %}hidden{% endif %}>MRP <del data-product-compare>₹{{ display_regular_price|money }}</del> <span class="buying-discount" data-product-discount {% if not selected_option.discount %}hidden{% endif %}>{% if selected_option.discount %}{{ selected_option.discount }}% OFF{% endif %}</span></div>
+  <p class="buying-saving" data-product-saving {% if not selected_variant or not selected_option.saving %}hidden{% endif %}>You save ₹{{ selected_option.saving|money }} on MRP</p>
 </div>
 <form class="product-form buying-form" id="product-buying-form" action="{% url 'shop:add_to_cart' product.id %}" method="post">
   {% csrf_token %}
@@ -25,8 +25,8 @@
       </span>
     </label>{% endwith %}{% endfor %}
   </div></fieldset>{% endif %}
-  <p class="buying-selection" aria-live="polite"><strong data-selected-pack>{{ selected_variant.name }}</strong> <span data-product-unit>{% if selected_option.unit_price != None and selected_option %}₹{{ selected_option.unit_price|money }}/{{ selected_option.unit_label }}{% endif %}</span></p>
-  <p class="buying-stock" data-product-stock aria-live="polite">{% if buying_in_stock %}In stock · ready to add{% else %}Unavailable. Please contact SuryaVets for help with this item.{% endif %}</p>
+  <p class="buying-selection" aria-live="polite"><span>Selected pack</span><strong data-selected-pack>{{ selected_variant.name|default:'Choose an available pack' }}</strong> <span data-product-unit>{% if selected_option.unit_price != None and selected_option %}₹{{ selected_option.unit_price|money }}/{{ selected_option.unit_label }}{% endif %}</span></p>
+  <p class="buying-stock" data-product-stock aria-live="polite">{% if buying_in_stock %}Available to add to your cart{% else %}Currently unavailable. Please contact Surya Vets if you need help finding an alternative.{% endif %}</p>
   <div class="product-quantity"><label for="quantity">Quantity</label><div class="buying-stepper"><button type="button" data-quantity-step="-1" aria-label="Decrease quantity">−</button><input id="quantity" name="quantity" type="number" min="1" value="1" required {% if selected_variant %}max="{{ selected_variant.stock_quantity }}"{% elif product.track_inventory %}max="{{ product.stock_quantity }}"{% else %}max="10000"{% endif %}><button type="button" data-quantity-step="1" aria-label="Increase quantity">+</button></div></div>
   <div class="buying-actions"><button type="submit" data-add-to-cart {% if not buying_in_stock %}disabled{% endif %}>{% if buying_in_stock %}Add to Cart{% else %}Unavailable{% endif %}</button><button type="submit" class="buying-now" name="intent" value="buy_now" {% if not buying_in_stock %}disabled{% endif %}>Buy now</button></div>
 </form>

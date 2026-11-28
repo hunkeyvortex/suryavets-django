@@ -11,6 +11,7 @@ from shop.models import (Order, OrderItem, Product, ProductVariant, Category, Pe
 from shop.services.crm import transition_order, CRMError
 from shop.services.order_tracking import update_review, record_event
 from shop.services.reorder import buy_again
+from shop.testing_approval import approve_sale
 
 
 class AccountTrackingTests(TestCase):
@@ -30,6 +31,8 @@ class AccountTrackingTests(TestCase):
         self.client.force_login(self.user)
         self.product = Product.objects.create(name='Current product name', category=Category.objects.create(name='Dog'), base_price=400, stock_quantity=10)
         self.variant = ProductVariant.objects.create(product=self.product, name='5 KG', sku='EXACT-5', selling_price=300, price_override=400, stock_quantity=10)
+        approve_sale(self.product)
+        self.variant.refresh_from_db()
         self.order = Order.objects.create(user=self.user, email=self.user.email, phone='9876543210', shipping_name='Parent',
             shipping_address_line_1='1 Test Road', shipping_city='Delhi', shipping_state='Delhi', shipping_postal_code='110001',
             subtotal=200, total=200, payment_method='cash_on_delivery')

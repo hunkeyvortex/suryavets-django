@@ -3,13 +3,16 @@ from hashlib import sha256
 from django.contrib.auth import authenticate, get_user_model
 from django.contrib.auth.forms import UserCreationForm
 
-from .models import CustomerAddress
+from .models import CustomerAddress, MobileIdentity
+from .services.mobile_numbers import normalize_mobile
+from .services.delivery import normalize_pin
+from django.db import transaction
 from .services.payments import enabled as online_payments_enabled
 
 
 class EmailLoginForm(forms.Form):
     email = forms.EmailField(label='Email address', max_length=254,
-        widget=forms.EmailInput(attrs={'autocomplete': 'email', 'placeholder': 'you@gmail.com', 'autocapitalize': 'none'}))
+        widget=forms.EmailInput(attrs={'autocomplete': 'email', 'placeholder': 'you@example.com', 'autocapitalize': 'none'}))
     password = forms.CharField(strip=False, widget=forms.PasswordInput(
         attrs={'autocomplete': 'current-password', 'placeholder': 'Your password'}))
 
@@ -29,7 +32,8 @@ class EmailLoginForm(forms.Form):
             else:
                 # Match the password-hashing work for nonexistent/ambiguous accounts.
                 get_user_model()().set_password(password)
-            if self.user_cache is None:
+            if self.user_cache is None or self.user_cache.is_staff or self.user_cache.is_superuser:
+                self.user_cache = None
                 raise forms.ValidationError('The email address or password is incorrect.', code='invalid_login')
         return cleaned
 
@@ -38,27 +42,75 @@ class EmailLoginForm(forms.Form):
 
 
 class RegistrationForm(UserCreationForm):
-    email = forms.EmailField(label='Email address', max_length=254)
+    phone = forms.CharField(label='Mobile Number', max_length=32, widget=forms.TextInput(attrs={'type': 'tel', 'inputmode': 'tel', 'autocomplete': 'tel', 'placeholder': '9876543210'}))
+    full_name = forms.CharField(label='Full name (optional)', max_length=150, required=False)
+    email = forms.EmailField(label='Email address (optional)', max_length=254, required=False)
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
-        self.fields['email'].widget.attrs.update({'autocomplete': 'email', 'placeholder': 'you@gmail.com', 'autocapitalize': 'none'})
+        self.fields['email'].widget.attrs.update({'autocomplete': 'email', 'placeholder': 'you@example.com', 'autocapitalize': 'none'})
         self.fields['password1'].widget.attrs.update({'autocomplete': 'new-password', 'placeholder': 'Create a strong password'})
         self.fields['password2'].widget.attrs.update({'autocomplete': 'new-password', 'placeholder': 'Enter your password again'})
 
     class Meta:
         model = get_user_model()
-        fields = ('email', 'password1', 'password2')
+        fields = ('phone', 'full_name', 'email', 'password1', 'password2')
+
+    def clean_phone(self):
+        phone = normalize_mobile(self.cleaned_data['phone'])
+        if MobileIdentity.objects.filter(phone=phone).exists():
+            raise forms.ValidationError('This mobile number cannot be registered. Try signing in or contact support.')
+        self.instance.username = 'mobile_' + sha256(phone.encode()).hexdigest()
+        return phone
+
+    def clean_full_name(self):
+        value = self.cleaned_data['full_name'].strip()
+        self.instance.first_name = value
+        return value
 
     def clean_email(self):
         email = self.cleaned_data['email'].lower()
-        if get_user_model().objects.filter(email__iexact=email).exists():
+        if email and get_user_model().objects.filter(email__iexact=email).exists():
             raise forms.ValidationError('An account already uses this email address.')
         # Django's existing User model still requires a unique username internally.
         # A deterministic opaque ID also makes simultaneous same-email signups
         # collide on the database's existing unique constraint, not create twins.
-        self.instance.username = 'customer_' + sha256(email.encode('utf-8')).hexdigest()
+        if email:
+            self.instance.username = 'customer_' + sha256(email.encode('utf-8')).hexdigest()
         return email
+
+    @transaction.atomic
+    def save(self, commit=True):
+        if not commit:
+            raise ValueError('Registration must persist user and mobile identity atomically.')
+        self.instance.first_name = self.cleaned_data['full_name']
+        user = super().save(commit=True)
+        MobileIdentity.objects.create(user=user, phone=self.cleaned_data['phone'])
+        return user
+
+
+class MobileLoginForm(EmailLoginForm):
+    email = None
+    phone = forms.CharField(label='Mobile Number', max_length=32, widget=forms.TextInput(attrs={'type': 'tel', 'inputmode': 'tel', 'autocomplete': 'tel'}))
+    field_order = ['phone', 'password']
+
+    def clean(self):
+        cleaned = forms.Form.clean(self)
+        phone, password = cleaned.get('phone'), cleaned.get('password')
+        if phone and password:
+            try:
+                phone = normalize_mobile(phone)
+            except forms.ValidationError:
+                phone = ''
+            identity = MobileIdentity.objects.select_related('user').filter(phone=phone).first()
+            if identity:
+                self.user_cache = authenticate(self.request, username=identity.user.username, password=password)
+            else:
+                get_user_model()().set_password(password)
+            if self.user_cache is None or self.user_cache.is_staff or self.user_cache.is_superuser:
+                self.user_cache = None
+                raise forms.ValidationError('The mobile number or password is incorrect.')
+        return cleaned
 
 
 class PaymentRadioSelect(forms.RadioSelect):
@@ -71,7 +123,7 @@ class PaymentRadioSelect(forms.RadioSelect):
 
 class CheckoutForm(forms.Form):
     PAYMENT_CHOICES = (('cash_on_delivery', 'Cash on Delivery (COD)'), ('online', 'Online Payment'))
-    email = forms.EmailField()
+    email = forms.EmailField(required=False)
     phone = forms.CharField(max_length=20)
     shipping_name = forms.CharField(max_length=150)
     shipping_address_line_1 = forms.CharField(max_length=255)
@@ -93,7 +145,7 @@ class CheckoutForm(forms.Form):
     coupon_code = forms.CharField(label='Coupon code', max_length=40, required=False,
         widget=forms.TextInput(attrs={'placeholder': 'Enter coupon code', 'autocomplete': 'off', 'autocapitalize': 'characters'}))
 
-    def __init__(self, *args, **kwargs):
+    def __init__(self, *args, require_terms=True, payment_choices=None, **kwargs):
         super().__init__(*args, **kwargs)
         for prefix in ('shipping', 'billing'):
             for suffix, label, autocomplete in [
@@ -103,11 +155,17 @@ class CheckoutForm(forms.Form):
                 self.fields[f'{prefix}_{suffix}'].label = label
                 self.fields[f'{prefix}_{suffix}'].widget.attrs['autocomplete'] = f'{prefix} {autocomplete}'
         self.fields['email'].label = 'Email address'
-        self.fields['email'].widget.attrs.update({'autocomplete': 'email', 'placeholder': 'you@gmail.com'})
+        self.fields['email'].widget.attrs.update({'autocomplete': 'email', 'placeholder': 'you@example.com'})
         self.fields['phone'].widget.attrs.update({'autocomplete': 'tel', 'inputmode': 'tel', 'placeholder': 'Mobile number'})
         self.fields['notes'].label = 'Delivery notes (optional)'
         self.fields['notes'].widget.attrs.update({'rows': 2, 'placeholder': 'Anything that will help us deliver your order?'})
-        self.fields['payment_method'].widget = PaymentRadioSelect(choices=self.PAYMENT_CHOICES)
+        choices = list(payment_choices if payment_choices is not None else self.PAYMENT_CHOICES)
+        if not online_payments_enabled():
+            choices = [choice for choice in choices if choice[0] != 'online']
+        self.fields['payment_method'].choices = choices
+        self.fields['payment_method'].required = bool(choices)
+        self.fields['payment_method'].widget = PaymentRadioSelect(choices=choices)
+        self.fields['terms'].required = require_terms
         self.online_enabled = online_payments_enabled()
 
     def clean_payment_method(self):
@@ -115,6 +173,16 @@ class CheckoutForm(forms.Form):
         if method == 'online' and not online_payments_enabled():
             raise forms.ValidationError('Online payments are not available yet. Please choose Cash on Delivery.')
         return method
+
+    def clean_phone(self):
+        return normalize_mobile(self.cleaned_data['phone'])
+
+    def clean_shipping_postal_code(self):
+        return normalize_pin(self.cleaned_data['shipping_postal_code'])
+
+    def clean_billing_postal_code(self):
+        value = self.cleaned_data.get('billing_postal_code', '')
+        return normalize_pin(value) if value else ''
 
     def clean_coupon_code(self):
         return self.cleaned_data['coupon_code'].strip().upper()
@@ -129,6 +197,12 @@ class CheckoutForm(forms.Form):
 
 
 class AddressForm(forms.ModelForm):
+    def clean_phone(self):
+        return normalize_mobile(self.cleaned_data['phone'])
+
+    def clean_postal_code(self):
+        return normalize_pin(self.cleaned_data['postal_code'])
+
     class Meta:
         model = CustomerAddress
         fields = ('label', 'full_name', 'phone', 'address_line_1', 'address_line_2', 'city', 'state', 'postal_code', 'country', 'is_default_shipping')

@@ -15,22 +15,34 @@ const path = require('node:path');
   await page.setViewportSize({width,height:900});
   await page.goto(origin+'/',{waitUntil:'domcontentloaded'});
   await page.waitForSelector('[data-hero-dots] button');
+  await page.evaluate(async () => { await document.fonts.ready; await Promise.all([...document.images].filter(img => img.loading !== 'lazy').map(img => img.decode().catch(() => {}))); });
   assert.equal(await page.locator('.sv-home').count(),1);
   const layout=await page.evaluate(()=>{
-   const trust=document.querySelector('.trust-strip__grid');
+   const service=document.querySelector('.sv-home-service');
    return {width:innerWidth,scroll:document.documentElement.scrollWidth,
-     columns:getComputedStyle(document.querySelector('.sv-home-food-grid')).gridTemplateColumns.split(' ').length,
-     trustYs:[...trust.children].map(e=>Math.round(e.getBoundingClientRect().top)),
-     trustFits:trust.scrollWidth<=trust.clientWidth+1};
+     serviceFits:service.scrollWidth<=service.clientWidth+1};
   });
   assert.ok(layout.scroll<=width,`Page overflow at ${width}`);
+  assert.equal(await page.getByRole('heading',{name:'Healthy Pets. Happier Lives.'}).isVisible(),true);
+  assert.equal(await page.locator('[data-campaign-slide]').count(),3);
+  assert.equal(await page.locator('[data-hero-dots] button').count(),3);
+  const heroHeight=(await page.locator('[data-hero-slider]').boundingBox()).height;
+  await page.locator('[data-hero-next]').click();
+  assert.equal(await page.getByRole('heading',{name:'Everyday care for cats.'}).isVisible(),true);
+  assert.ok(Math.abs((await page.locator('[data-hero-slider]').boundingBox()).height-heroHeight)<1);
+  await page.locator('[data-hero-next]').click();
+  assert.equal(await page.getByRole('heading',{name:'Care made simple.'}).isVisible(),true);
+  assert.ok(Math.abs((await page.locator('[data-hero-slider]').boundingBox()).height-heroHeight)<1);
+  await page.locator('[data-hero-previous]').click();
+  await page.locator('[data-hero-previous]').click();
+  assert.equal(await page.getByRole('heading',{name:'Healthy Pets. Happier Lives.'}).isVisible(),true);
+  assert.equal(await page.locator('.sv-home-shortcuts > a').count(),2);
   assert.equal(await page.locator('#best-sellers [data-product-card]').count(),8);
-  await page.locator('#best-sellers [data-product-next]').click();
-  assert.ok(await page.locator('#best-sellers [data-product-track]').evaluate(e=>e.scrollLeft>=0));
-  assert.equal(new Set(layout.trustYs).size,1,`Trust boxes must remain one fixed row at ${width}`);
-  assert.ok(layout.trustFits);
-  assert.equal(layout.columns,width<=760?2:4);
-  const sizeCard=page.locator('[data-home-panel="dog"] [data-product-card]').first();
+  assert.equal(await page.locator('#best-sellers .sv-home-product-grid').evaluate(e=>getComputedStyle(e).gridTemplateColumns.split(' ').length), width<=760?2:width<=1024?3:4);
+  assert.equal(await page.locator('.sv-home-shortcuts').evaluate(e=>getComputedStyle(e).gridTemplateColumns.split(' ').length),4);
+  assert.equal(await page.locator('[data-campaign-slide][hidden]').first().evaluate(e=>e.getBoundingClientRect().height),0);
+  assert.ok(layout.serviceFits);
+  const sizeCard=page.locator('#best-sellers [data-product-card]').first();
   await sizeCard.locator('.sv-card__choose-size').click();
   assert.equal(await sizeCard.locator('dialog').evaluate(e=>e.open),true);
   assert.ok(await sizeCard.locator('dialog').evaluate(e=>e.scrollWidth<=e.clientWidth+1),`Picker overflow ${width}`);
@@ -38,22 +50,8 @@ const path = require('node:path');
   await page.keyboard.press('Escape');
   await page.waitForFunction(()=>![...document.querySelectorAll('.sv-size-dialog')].some(e=>e.open));
   assert.equal(await sizeCard.locator('.sv-card__choose-size').evaluate(e=>e===document.activeElement),true);
-  await page.locator('[data-home-tab="cat"]').click();
-  assert.equal(await page.locator('[data-home-panel="cat"]').isVisible(),true);
-  assert.equal(await page.locator('[data-home-panel="dog"]').isVisible(),false);
-  await page.keyboard.press('ArrowLeft');
-  assert.equal(await page.locator('[data-home-tab="dog"]').getAttribute('aria-selected'),'true');
   if(width<=760){
-   const opener=page.locator('[data-category-sheet-open]');
-   await opener.click();
-   assert.equal(await page.locator('#sv-category-sheet').evaluate(e=>e.open),true);
-   await page.keyboard.press('Escape');
-   await page.waitForFunction(()=>!document.querySelector('#sv-category-sheet').open && document.querySelector('[data-category-sheet-open]').getAttribute('aria-expanded')==='false');
-   assert.equal(await opener.getAttribute('aria-expanded'),'false');
-   assert.equal(await opener.evaluate(e=>e===document.activeElement),true);
-   await opener.click();
-   await page.getByRole('button',{name:'Close categories',exact:true}).click();
-   await page.waitForFunction(()=>!document.querySelector('#sv-category-sheet').open);
+   assert.equal(await page.locator('.sv-mobile-dock').isVisible(),false);
    await page.locator('[data-menu-toggle]').click();
    assert.equal(await page.locator('#mobile-navigation').evaluate(e=>e.open),true);
    await page.getByRole('button',{name:'Close navigation',exact:true}).click();
@@ -62,17 +60,17 @@ const path = require('node:path');
   // Motion preference must prevent autoplay; explicit controls still work.
   assert.equal(await page.locator('[data-hero-pause]').getAttribute('aria-pressed'),'true');
   await page.locator('[data-hero-dots] button').nth(1).click();
-  assert.equal(await page.locator('.home-hero__slide').nth(1).getAttribute('aria-hidden'),'false');
+  assert.equal(await page.locator('[data-campaign-slide]').nth(1).getAttribute('aria-hidden'),'false');
   if([390,430,1440].includes(width)){
    await page.evaluate(()=>scrollTo(0,0));
    await page.screenshot({path:path.join(dir,`homepage-${width}.png`),fullPage:true});
-   await page.locator('[data-home-tabs]').screenshot({path:path.join(dir,`homepage-food-${width}.png`)});
+   await page.locator('#best-sellers').screenshot({path:path.join(dir,`homepage-products-${width}.png`)});
   }
-  console.log(`Homepage ${width}px: layout, tabs, navigation and slider PASS`);
+  console.log(`Homepage ${width}px: grids, variant picker, navigation and stable three-slide hero PASS`);
  }
  // Use only isolated test fixtures for a purchase-flow assertion.
  await page.goto(origin+'/',{waitUntil:'domcontentloaded'});
- const card=page.locator('[data-home-panel="dog"] [data-product-card]').first();
+ const card=page.locator('#best-sellers [data-product-card]').first();
  await card.locator('[data-card-image]').evaluate(e=>e.dispatchEvent(new Event('error')));
  assert.equal(await card.locator('[data-card-photo-missing]').isVisible(),true);
  await card.locator('.sv-card__choose-size').click();

@@ -6,25 +6,28 @@ from django.core.exceptions import ValidationError
 from django.db import transaction
 from shop.models import Product, ProductVariant, ProductImage, CatalogReviewEvent, InventoryMovement
 from .crm import require_staff
+from .media_urls import stored_reference_available
 
 SALT = 'surya.catalog-review.v1'
+PRODUCT_FIELDS = ['name', 'sku', 'category_id', 'brand_id', 'product_type_id', 'variant_family_id',
+                  'family_name', 'base_price', 'selling_price', 'discount_percentage',
+                  'track_inventory', 'is_active', 'requires_prescription', 'description',
+                  'short_description', 'ingredients', 'nutrition_information', 'nutrition_reviewed']
+PACK_FIELDS = ['id', 'name', 'sku', 'price_override', 'selling_price', 'discount_percentage',
+               'quantity', 'unit', 'attributes', 'image_id', 'is_active']
+IMAGE_FIELDS = ['id', 'image', 'source_url', 'is_active', 'check_error']
 
 
 def snapshot(product, *, stock=False):
-    fields = ['name', 'sku', 'category_id', 'brand_id', 'product_type_id', 'variant_family_id',
-              'family_name', 'base_price', 'selling_price', 'discount_percentage',
-              'track_inventory', 'is_active', 'requires_prescription', 'description',
-              'short_description', 'ingredients', 'nutrition_information', 'nutrition_reviewed']
-    pack_fields = ['id', 'name', 'sku', 'price_override', 'selling_price', 'discount_percentage',
-                   'quantity', 'unit', 'attributes', 'image_id', 'is_active']
+    fields = list(PRODUCT_FIELDS)
+    pack_fields = list(PACK_FIELDS)
     if stock:
         fields.append('stock_quantity')
         pack_fields.append('stock_quantity')
     data = {
         'product': Product.objects.values(*fields).get(pk=product.pk),
         'packs': list(ProductVariant.objects.filter(product_id=product.pk).order_by('pk').values(*pack_fields)),
-        'images': list(ProductImage.all_objects.filter(product_id=product.pk).order_by('pk').values(
-            'id', 'image', 'source_url', 'is_active', 'check_error')),
+        'images': list(ProductImage.all_objects.filter(product_id=product.pk).order_by('pk').values(*IMAGE_FIELDS)),
     }
     if stock:
         data['last_movement'] = InventoryMovement.objects.filter(product_id=product.pk).order_by('-pk').values_list('pk', flat=True).first()
@@ -39,6 +42,46 @@ def status(product):
     if not product.catalog_approved_digest:
         return 'Needs review'
     return 'Reviewed' if product.catalog_approved_digest == digest(snapshot(product)) else 'Changed — review again'
+
+
+def prefetch_approval(queryset):
+    """Read-only evidence on these fetched objects, never a write authorization."""
+    from django.db.models import Prefetch
+    return queryset.prefetch_related('variants',
+        Prefetch('images', queryset=ProductImage.all_objects.order_by('pk'), to_attr='_approval_images'),
+        Prefetch('catalog_reviews', queryset=CatalogReviewEvent.objects.order_by('-created_at', '-pk'),
+                 to_attr='_approval_reviews'))
+
+
+def presentation_snapshot(product):
+    def row(obj, fields):
+        return {field: str(obj.image.name) if field == 'image' else getattr(obj, field) for field in fields}
+    data = {'product': row(product, PRODUCT_FIELDS),
+            'packs': [row(pack, PACK_FIELDS) for pack in sorted(product.variants.all(), key=lambda p: p.pk)],
+            'images': [row(photo, IMAGE_FIELDS) for photo in product._approval_images]}
+    return json.loads(json.dumps(data, default=str, sort_keys=True))
+
+
+def verified_approval(product, *, presentation=False):
+    """Return the current CRM approval only when all safety checks were attested."""
+    # Authorization must not trust an instance or prefetched review cached before
+    # a staff hold, revocation, or catalog edit. Checkout holds the product lock.
+    prefetched = (presentation and hasattr(product, '_approval_reviews')
+                  and hasattr(product, '_approval_images')
+                  and 'variants' in getattr(product, '_prefetched_objects_cache', {}))
+    if prefetched:
+        event = next(iter(product._approval_reviews), None)
+    else:
+        product = Product.objects.get(pk=product.pk)
+        event = product.catalog_reviews.order_by('-created_at', '-pk').first()
+    if (not event or event.decision != 'approved'
+            or not event.digest or event.digest != product.catalog_approved_digest
+            or product.catalog_approved_digest != digest(presentation_snapshot(product) if prefetched else snapshot(product))):
+        return None
+    attestations = event.snapshot.get('attestations', {}) if isinstance(event.snapshot, dict) else {}
+    if not all(attestations.get(key) is True for key in ('identity', 'prices', 'inventory')):
+        return None
+    return event
 
 
 def issues(product):
@@ -64,13 +107,8 @@ def issues(product):
             photo = next(iter(photos.values()), None)
         if not photo:
             problems.append(f'{label}: supply an active exact-product image; assign each pack image for multi-pack products.')
-        elif photo.image:
-            try:
-                exists = photo.image.storage.exists(photo.image.name)
-            except (OSError, ConnectionError):
-                exists = False
-            if not exists:
-                problems.append(f'{label}: the image file could not be verified in storage.')
+        elif photo.image and not stored_reference_available(photo.image):
+            problems.append(f'{label}: the image file could not be verified in storage.')
     return problems
 
 

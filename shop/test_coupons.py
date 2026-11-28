@@ -7,7 +7,7 @@ from django.contrib.auth import get_user_model
 from django.contrib.auth.models import AnonymousUser, Group
 from django.core.management import call_command
 from django.db import close_old_connections, OperationalError, transaction
-from django.test import Client, TestCase, TransactionTestCase
+from django.test import Client, TestCase, TransactionTestCase, override_settings
 from django.urls import reverse
 from django.utils import timezone
 from shop.crm_forms import CouponForm
@@ -17,17 +17,22 @@ from shop.services.cart import cart_items
 from shop.services.checkout import CheckoutError, place_order, review_token
 from shop.services.coupons import CouponError, reserve_coupon
 from shop.test_checkout import CHECKOUT_DATA
+from shop.testing_approval import approve_sale
+from shop.testing_delivery import TEST_DELIVERY_POLICY
 
 
+@override_settings(SURYAVETS_DELIVERY_POLICY=TEST_DELIVERY_POLICY)
 class CouponCheckoutTests(TestCase):
     def setUp(self):
         self.product = Product.objects.create(name='Coupon fixture', category=Category.objects.create(name='Dog'), base_price=100, stock_quantity=10)
+        approve_sale(self.product)
         self.coupon = Coupon.objects.create(code='care10', name='Fixture campaign', kind='percent', value=10, is_active=True)
         self.client.post(reverse('shop:add_to_cart', args=[self.product.pk]), {'quantity': 2})
         self.cart = Cart.objects.get()
 
     def apply(self, code='CARE10', **data):
-        return self.client.post(reverse('shop:checkout'), {'action': 'apply_coupon', 'coupon_code': code, **data})
+        return self.client.post(reverse('shop:checkout'), {'action': 'apply_coupon', 'coupon_code': code,
+            'shipping_postal_code': '400001', **data})
 
     def place(self, token, code='CARE10', **data):
         return self.client.post(reverse('shop:checkout'), {**CHECKOUT_DATA, 'coupon_code': code, 'checkout_token': token, **data})
@@ -61,7 +66,8 @@ class CouponCheckoutTests(TestCase):
         response = self.client.post(reverse('shop:checkout'), {'action': 'remove_coupon', 'coupon_code': 'CARE10', 'shipping_name': 'Still here'})
         self.assertContains(response, 'value="Still here"')
         self.assertEqual(response.context['discount_amount'], 0)
-        self.assertEqual(response.context['total'], 250)
+        self.assertEqual(response.context['total'], 200)
+        self.assertIsNone(response.context['shipping'])
         self.assertIsNone(response.context['coupon'])
 
     def test_applied_coupon_survives_refresh_and_removal_clears_it(self):
@@ -113,7 +119,7 @@ class CouponCheckoutTests(TestCase):
         self.assertFalse(Order.objects.exists())
 
     def test_injected_coupon_or_browser_discount_cannot_change_reviewed_total(self):
-        token = self.client.get(reverse('shop:checkout')).context['checkout_token']
+        token = review_token(self.cart, list(cart_items(self.cart)), postal_code='400001')
         self.assertContains(self.place(token, discount_amount='199'), 'coupon changed')
         response = self.place(token, code='', discount_amount='199', total='1')
         self.assertEqual(response.status_code, 302)
@@ -187,9 +193,11 @@ class CouponCRMTests(TestCase):
         self.assertFalse(CouponForm({**self.data, 'max_uses': '1', 'version': coupon.updated_at.isoformat()}, instance=coupon).is_valid())
 
 
+@override_settings(SURYAVETS_DELIVERY_POLICY=TEST_DELIVERY_POLICY)
 class CouponConcurrencyTests(TransactionTestCase):
     def test_two_carts_cannot_consume_the_last_coupon_use(self):
         product = Product.objects.create(name='Concurrent coupon', category=Category.objects.create(name='Dog'), base_price=100, stock_quantity=10)
+        approve_sale(product)
         coupon = Coupon.objects.create(code='ONCE', name='One use fixture', value=10, max_uses=1, is_active=True)
         form = CheckoutForm({**CHECKOUT_DATA, 'coupon_code': 'ONCE'})
         self.assertTrue(form.is_valid())
@@ -197,7 +205,7 @@ class CouponConcurrencyTests(TransactionTestCase):
         for _ in range(2):
             cart = Cart.objects.create()
             CartItem.objects.create(cart=cart, product=product, quantity=1)
-            jobs.append((cart.pk, review_token(cart, list(cart_items(cart)), 'ONCE')))
+            jobs.append((cart.pk, review_token(cart, list(cart_items(cart)), 'ONCE', postal_code='400001')))
         barrier = Barrier(2)
 
         def worker(job):

@@ -27,7 +27,8 @@ const output = process.env.SURYA_BROWSER_ARTIFACTS;
     }
     await page.goto(base + '/register/');
     assert.equal(await page.locator('input[name="username"]').count(), 0);
-    await page.locator('.auth-form').getByLabel('Email address', {exact: true}).fill('browser-parent@gmail.com');
+    await page.locator('.auth-form').getByLabel('Email address (optional)', {exact: true}).fill('browser-parent@gmail.com');
+    await page.getByLabel('Mobile Number', {exact:true}).fill('8765432109');
     await page.getByLabel('Password', {exact: true}).fill('Care-browser-fixture-482!');
     await page.getByLabel('Password confirmation', {exact: true}).fill('Care-browser-fixture-482!');
     await page.getByRole('button', {name: 'Show password', exact: true}).click();
@@ -38,9 +39,9 @@ const output = process.env.SURYA_BROWSER_ARTIFACTS;
     await page.getByRole('button', {name: 'Log out'}).click();
     await page.goto(base + '/login/');
     assert.equal(await page.locator('input[name="username"]').count(), 0);
-    await page.locator('.auth-form').getByLabel('Email address', {exact: true}).fill('BROWSER-PARENT@gmail.com');
+    await page.locator('.auth-form').getByLabel('Mobile Number', {exact: true}).fill('8765432109');
     await page.getByLabel('Password', {exact: true}).fill('Care-browser-fixture-482!');
-    await page.getByRole('button', {name: 'Sign in', exact: true}).click();
+    await page.getByRole('button', {name: 'Log In', exact: true}).click();
     await page.waitForURL('**/account/');
     await page.getByRole('button', {name: 'Log out'}).click();
     await page.goto(base + '/crm/login/');
@@ -48,17 +49,27 @@ const output = process.env.SURYA_BROWSER_ARTIFACTS;
     await page.getByLabel('Password').fill('CRM-browser-fixture-482!');
     await page.getByRole('button', {name: 'Sign in to CRM'}).click();
     await page.waitForURL('**/crm/');
-    for (const width of [375, 390, 430, 768, 1024, 1440]) {
+    for (const width of [375, 390, 430, 768, 1024, 1440, 1920]) {
       await page.setViewportSize({width, height: 1000});
       for (const route of ['/crm/', '/crm/orders/', '/crm/customers/', '/crm/inventory/', '/crm/reports/', `/crm/orders/${order}/`, `/crm/inventory/${product}/`]) {
         const response = await page.goto(base + route);
         assert.equal(response.status(), 200, route);
         assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), `${route} overflows at ${width}`);
-        if (output && route === '/crm/' && [390, 1440].includes(width)) {
-          await page.screenshot({path: path.join(output, `crm-${width}.png`), fullPage: true});
+        const evidenceWidths = [390, 768, 1024, 1440, 1920];
+        const evidenceRoutes = ['/crm/', '/crm/orders/', '/crm/customers/', '/crm/inventory/', `/crm/orders/${order}/`, `/crm/inventory/${product}/`];
+        if (output && evidenceWidths.includes(width) && evidenceRoutes.includes(route)) {
+          const name = route === '/crm/' ? 'dashboard' : route === '/crm/orders/' ? 'orders' : route === '/crm/customers/' ? 'customers' : route === '/crm/inventory/' ? 'inventory' : route.includes('/orders/') ? 'order-detail' : 'inventory-detail';
+          await page.screenshot({path: path.join(output, `crm-${name}-${width}.png`), fullPage: true});
         }
       }
     }
+    await page.setViewportSize({width:390,height:1000});
+    await page.goto(base + '/crm/');
+    const mobileMenu = page.locator('.crm-nav-shell');
+    assert.equal(await mobileMenu.getAttribute('open'), null, 'Mobile staff menu should start compact');
+    await mobileMenu.locator('summary').click();
+    assert(await page.getByRole('link', {name:'Orders', exact:true}).isVisible(), 'Mobile staff navigation should open');
+    await mobileMenu.locator('summary').click();
     await page.goto(`${base}/crm/inventory/${product}/`);
     await page.getByLabel('Quantity change').fill('3');
     await page.getByLabel('Reason').fill('Browser fixture supplier delivery');

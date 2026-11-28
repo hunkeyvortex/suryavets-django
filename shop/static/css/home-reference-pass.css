@@ -1,0 +1,71 @@
+/* SuryaVets reference pass. Loaded after home-discovery.css; mobile homepage only. */
+@media (max-width: 760px) {
+  .sv-homepage { --home-action: #006536; --home-action-hover: #004b29; --home-text: #171d19; --home-muted: #54605a; --home-line: #e4e9e5; --home-soft: #e7f2e8; --home-radius: 10px; --home-shadow: 0 2px 8px rgb(24 57 36 / 4%); --home-section-space: 14px; font-family: Arial, sans-serif; }
+  .sv-homepage .header-row { min-height: 58px; padding-block: 3px; grid-template-columns: 92px minmax(0,1fr) 92px; }
+  .sv-homepage .header-action--cart { background: transparent; }
+  .sv-homepage .store-header { box-shadow: none; backdrop-filter: none; }
+  .sv-homepage .header-search--mobile-wrap { padding-bottom: 8px; }
+  .sv-homepage .store-header .header-search { border-radius: 7px; height: 40px; border: 1px solid #d5ded7; }
+  .sv-homepage .store-header .header-search input { font-family: Arial,sans-serif; font-size: 16px; }
+  .sv-homepage .header-search input::placeholder { font-size: 12px; }
+  .sv-homepage .announcement-bar { font-size: 10px; padding: 4px 0; }
+  .sv-home .site-shell { width: calc(100% - 24px); }
+  .sv-home .sv-campaign { width: 100%; margin-top: 8px; border-inline: 0; border-radius: 0; }
+  .sv-home .sv-campaign__notice { font-size: 10px; }
+  .sv-home .sv-campaign__copy { padding: 4px 12px; gap: 8px; }
+  .sv-home .sv-campaign__copy h1,.sv-home .sv-campaign__copy h2 { font: 700 14px/1.3 Arial,sans-serif; }
+  .sv-home .sv-campaign__copy .sv-home-button { min-height: 44px; border-radius: 7px; font: 600 12px/1.3 Arial,sans-serif; }
+  .sv-home .sv-campaign__controls button { font-family: Arial,sans-serif; }
+  .sv-home .sv-home-heading { flex-wrap: nowrap; gap: 8px; margin-bottom: 8px; }
+  .sv-home .sv-home-heading h2,.sv-home .sv-home-picks .sv-home-heading h2 { margin: 0; font: 700 20px/1.2 Arial,sans-serif; letter-spacing: -.025em; }
+  .sv-home .sv-home-eyebrow { font-size: 9px; margin-bottom: 3px; }
+  .sv-home .sv-home-link { font: 600 12px/1.3 Arial,sans-serif; gap: 4px; }
+  .sv-home .sv-home-heading p { margin: 3px 0 0; font-size: 12px; }
+  .sv-home .sv-home-pets { padding-block: 10px 4px; }
+  .sv-home .sv-home-pet-grid { gap: 10px; }
+  .sv-home .sv-home-pet { display: grid; grid-template-columns: minmax(0,1fr); border-radius: 10px; padding: 5px; background: #e3efe3; }
+  .sv-home .sv-home-pet__image { border-radius: 7px 7px 0 0; }
+  .sv-home .sv-home-pet__image img { height: clamp(90px,28vw,132px); aspect-ratio: auto; object-fit: cover; }
+  .sv-home .sv-home-pet__copy { grid-template-columns: minmax(0,1fr); justify-items: center; text-align: center; padding: 7px 4px; gap: 3px; background: #fff; border-radius: 8px; }
+  .sv-home .sv-home-pet__copy strong { font: 700 14px/1.2 Arial,sans-serif; }
+  .sv-home .sv-home-pet__copy > span:not(.sv-home-pet__action) { font-size: 11px; }
+  .sv-home .sv-home-pet__copy .sv-home-pet__action { grid-area: auto; display: none; }
+  .sv-home .sv-home-essentials { padding-block: 8px 4px; }
+  .sv-home .sv-home-shortcuts { grid-template-columns: repeat(4,minmax(0,1fr)); gap: 8px; }
+  .sv-home .sv-home-shortcuts a { display: flex; flex-direction: column; align-items: center; justify-content: flex-start; min-height: 70px; padding: 3px 0; gap: 5px; border: 0; background: transparent; text-align: center; }
+  .sv-home .sv-home-shortcuts a > span { width: 44px; height: 44px; border-radius: 13px; background: #edf4ee; }
+  .sv-home .sv-home-shortcuts strong { font: 500 11px/1.25 Arial,sans-serif; overflow-wrap: anywhere; }
+  .sv-home .sv-home-care-note { font-size: 11px; margin: 5px 0 0; }
+  .sv-home .sv-home-picks { padding-block: 10px 14px; }
+  .sv-home .sv-home-product-grid { grid-template-columns: repeat(2,minmax(0,1fr)); gap: 9px; }
+  .sv-home .store-product-card.sv-product-card { border-radius: 10px; box-shadow: var(--home-shadow); }
+  .sv-home .sv-product-card .sv-card__media { padding: 5px; }
+  .sv-home .sv-product-card .store-product-card__image { height: clamp(100px,30vw,138px); aspect-ratio: auto; }
+  .sv-home .sv-product-card .store-product-card__image img { padding: 3px; object-fit: contain; }
+  .sv-home .sv-product-card .store-product-card__body { padding: 7px; gap: 4px; }
+  .sv-home .sv-product-card .store-product-card__eyebrow { font: 500 10px/1.2 Arial,sans-serif; }
+  .sv-home .store-product-card.sv-product-card h3 { font: 600 13px/1.3 Arial,sans-serif; letter-spacing: 0; min-height: 2.6em; }
+  .sv-home .sv-preview-card__pack span { background: transparent; padding: 0; min-height: 18px; font-size: 12px; }
+  .sv-home .sv-product-card .store-product-card__price strong { font: 700 18px/1.3 Arial,sans-serif; }
+  .sv-home .sv-product-card .store-product-card__price del { font-size: 11px; }
+  .sv-home .sv-product-card .store-product-card__price { align-items: baseline; gap: 4px; }
+  .sv-home .sv-product-card .sv-card__add { min-height: 44px; border-radius: 7px; font-family: Arial,sans-serif; }
+  .sv-home .sv-preview-card .sv-card__add:disabled { background: #eef3ef; color: #344b3d; font: 600 11px/1.3 Arial,sans-serif; }
+  .sv-home .sv-home-picks .sv-preview-card .sv-card__details { font: 500 12px/1.3 Arial,sans-serif; min-height: 44px; }
+  .sv-home .sv-home-brands { grid-template-columns: repeat(2,minmax(0,1fr)); gap: 9px; }
+  .sv-home .sv-home-brands a { padding: 10px 8px; border-radius: 9px; }
+  .sv-home .sv-home-brand-mark { min-height: 42px; font: 700 14px/1.3 Arial,sans-serif; }
+  .sv-home .sv-home-brand-mark img { height: 44px; }
+  .sv-home .sv-home-brands a > span:last-child { margin-top: 5px; }
+  .sv-home .sv-home-service { gap: 5px; padding-block: 10px; margin-bottom: 14px; }
+  .sv-home .sv-home-service a { min-height: 52px; gap: 10px; }
+  .sv-homepage .newsletter-band { padding: 16px 0; }
+  .sv-homepage .newsletter-band h2 { font: 700 19px/1.2 Arial,sans-serif; }
+  .sv-homepage .footer-grid { gap: 14px 12px; padding-block: 20px; }
+  .sv-homepage .footer-grid section { min-width: 0; }
+  .sv-homepage .footer-grid h3 { font: 700 13px/1.3 Arial,sans-serif; }
+  .sv-homepage .footer-grid ul { gap: 0; }
+  .sv-homepage .footer-grid a { min-height: 36px; font-size: 12px; }
+  .sv-homepage .footer-grid p { font-size: 12px; }
+  .sv-homepage .footer-bottom { font-size: 11px; }
+}

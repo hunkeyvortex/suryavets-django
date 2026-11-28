@@ -20,16 +20,22 @@ class CheckoutError(Exception):
     """A recoverable cart/stock problem to display without creating an order."""
 
 
-def fingerprint(items, coupon_snapshot=None):
+def fingerprint(items, pricing=None):
     rows = sorted((str(item.pk), str(item.product_id), str(item.product_variant_id), item.quantity,
                    str((item.product_variant or item.product).current_price) if item.product else 'missing') for item in items)
-    return hashlib.sha256(json.dumps({'items': rows, 'coupon': coupon_snapshot}).encode()).hexdigest()
+    pricing_snapshot = None if pricing is None else {
+        'coupon': pricing['coupon_snapshot'],
+        'delivery': pricing['delivery_quote'].snapshot,
+        'shipping': str(pricing['shipping']) if pricing['shipping'] is not None else None,
+        'total': str(pricing['total']),
+    }
+    return hashlib.sha256(json.dumps({'items': rows, 'pricing': pricing_snapshot}).encode()).hexdigest()
 
 
-def review_token(cart, items, coupon_code='', *, pricing=None):
-    pricing = checkout_totals(items, coupon_code) if pricing is None else pricing
+def review_token(cart, items, coupon_code='', *, pricing=None, postal_code=''):
+    pricing = checkout_totals(items, coupon_code, postal_code=postal_code) if pricing is None else pricing
     return signing.dumps({'cart': str(cart.pk), 'key': str(uuid.uuid4()),
-        'snapshot': fingerprint(items, pricing['coupon_snapshot'])}, salt=SALT)
+        'snapshot': fingerprint(items, pricing)}, salt=SALT)
 
 
 def read_token(token, cart):
@@ -68,7 +74,8 @@ def place_order(cart, user, token, data):
         raise CheckoutError('Your cart is empty or this checkout has already completed.')
     # Consistent lock order: cart, coupon, products, variants. Preview is not a reservation.
     try:
-        totals = checkout_totals(items, data.get('coupon_code', ''), lock=True)
+        totals = checkout_totals(items, data.get('coupon_code', ''), lock=True,
+            postal_code=data.get('shipping_postal_code', ''))
     except CouponError as error:
         raise CheckoutError(str(error)) from error
     # Lock in a stable order across carts. Do not lock nullable select_related joins.
@@ -96,13 +103,19 @@ def place_order(cart, user, token, data):
             variant_stock[variant.pk] += item.quantity
         elif product.track_inventory:
             product_stock[product.pk] += item.quantity
+    delivery = totals['delivery_quote']
+    if not delivery.serviceable:
+        raise CheckoutError(delivery.message)
+    if data.get('payment_method') == 'cash_on_delivery' and not delivery.cod_allowed:
+        raise CheckoutError('Cash on Delivery is not available for this PIN code.')
     # Refresh prices from the locked product objects, retaining the locked coupon.
     try:
-        totals = checkout_totals(items, data.get('coupon_code', ''), lock=True)
+        totals = checkout_totals(items, data.get('coupon_code', ''), lock=True,
+            postal_code=data.get('shipping_postal_code', ''))
     except CouponError as error:
         raise CheckoutError(str(error)) from error
-    if fingerprint(items, totals['coupon_snapshot']) != expected:
-        raise CheckoutError('Your cart or its prices changed, or your coupon changed. Please review the updated total before placing your order.')
+    if fingerprint(items, totals) != expected:
+        raise CheckoutError('Your cart or its prices changed, or the delivery details or coupon changed. Please review the updated total before placing your order.')
     if totals['coupon']:
         try:
             reserve_coupon(totals['coupon'])

@@ -2,14 +2,16 @@ import io
 import uuid
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from django.test import TestCase
+from django.test import TestCase, override_settings
 from django.core.management import call_command
 from django.urls import reverse
 from .models import Product,ProductVariant,Category,CartItem,InventoryMovement,CRMActivity,OrderItem
 from .services.pack_families import candidates
 from .test_checkout import CHECKOUT_DATA
+from .testing_delivery import TEST_DELIVERY_POLICY
 
 
+@override_settings(SURYAVETS_DELIVERY_POLICY=TEST_DELIVERY_POLICY)
 class PackFamilyTests(TestCase):
     def setUp(self):
         category=Category.objects.create(name='Dog')
@@ -35,6 +37,8 @@ class PackFamilyTests(TestCase):
 
     def test_family_choice_adds_correct_original_product_and_preserves_order(self):
         self.group()
+        from shop.testing_approval import approve_sale
+        approve_sale(self.small); approve_sale(self.large)
         url=reverse('shop:product_detail',args=[self.small.slug])
         response=self.client.get(url)
         self.assertContains(response,'500GM'); self.assertContains(response,'2KG')
@@ -43,7 +47,7 @@ class PackFamilyTests(TestCase):
         add=reverse('shop:add_to_cart',args=[self.small.pk])
         self.client.post(add,{'variant_id':self.b.pk})
         item=CartItem.objects.get(); self.assertEqual(item.product_id,self.large.pk); self.assertEqual(item.product_variant_id,self.b.pk)
-        token=self.client.get(reverse('shop:checkout')).context['checkout_token']
+        token=self.client.post(reverse('shop:checkout'),{**CHECKOUT_DATA,'action':'review_delivery'}).context['checkout_token']
         self.client.post(reverse('shop:checkout'),{**CHECKOUT_DATA,'checkout_token':token})
         line=OrderItem.objects.get(); self.assertEqual(line.product_id,self.large.pk); self.assertEqual(line.unit_price,300)
         response=self.client.get(reverse('shop:product_detail',args=[self.large.slug]))

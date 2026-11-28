@@ -1,0 +1,17 @@
+{% load shop_filters %}
+<article class="store-product-card sv-product-card sv-preview-card" data-featured-preview>
+  <div class="sv-card__media">
+    <a class="store-product-card__image" href="{% url 'shop:product_detail' item.product.slug %}" aria-label="View {{ item.product.name }}">
+      <img data-preview-image {% if item.image %}src="{{ item.image }}"{% else %}hidden{% endif %} alt="{{ item.alt }}" loading="lazy" decoding="async">
+      <span class="sv-preview-card__fallback" data-preview-photo-missing {% if item.image %}hidden{% endif %}><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="3" y="3" width="18" height="18" rx="3"/><circle cx="8" cy="8" r="1.5"/><path d="m4 18 5-5 4 3 3-5 4 7"/></svg><span>Image unavailable</span><small>Exact pack photo pending</small></span>
+    </a>
+  </div>
+  <div class="store-product-card__body">
+    <p class="store-product-card__eyebrow">{{ item.product.brand.name|default:'Surya Vets' }}</p>
+    <h3><a href="{% url 'shop:product_detail' item.product.slug %}">{{ item.product.name }}</a></h3>
+    <div class="sv-preview-card__pack" aria-label="Pack size"><span>{{ item.pack.name }}</span></div>
+    <div class="sv-card__price-block"><div class="store-product-card__price"><strong>₹{{ item.price|money }}</strong>{% if item.pack.original_price > item.price %}<del>₹{{ item.pack.original_price|money }}</del>{% endif %}</div></div>
+    <div class="sv-card__actions"><button type="button" class="sv-card__add sv-preview-card__badge" disabled aria-disabled="true">Preview — Not Available for Purchase</button></div>
+    <a class="sv-card__details" href="{% url 'shop:product_detail' item.product.slug %}">View product details</a>
+  </div>
+</article>

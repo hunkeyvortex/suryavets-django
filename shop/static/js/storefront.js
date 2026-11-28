@@ -64,7 +64,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
   const hero = document.querySelector('[data-hero-slider]');
   if (hero) {
-    const slides = Array.from(hero.querySelectorAll('.home-hero__slide'));
+    const slides = Array.from(hero.querySelectorAll('[data-campaign-slide]'));
     const dots = hero.querySelector('[data-hero-dots]');
     let activeIndex = 0;
     let timer;
@@ -75,6 +75,7 @@ document.addEventListener('DOMContentLoaded', () => {
     const showSlide = (nextIndex) => {
       activeIndex = (nextIndex + slides.length) % slides.length;
       slides.forEach((slide, index) => {
+        slide.hidden = index !== activeIndex;
         slide.classList.toggle('is-active', index === activeIndex);
         slide.setAttribute('aria-hidden', String(index !== activeIndex));
         slide.inert = index !== activeIndex;
@@ -93,10 +94,13 @@ document.addEventListener('DOMContentLoaded', () => {
     const syncPause = () => {
       if (!pause) return;
       pause.textContent = paused ? 'Play' : 'Pause';
-      pause.setAttribute('aria-label', paused ? 'Play offers' : 'Pause offers');
+      pause.setAttribute('aria-label', paused ? 'Play carousel' : 'Pause carousel');
       pause.setAttribute('aria-pressed', String(paused));
       pause.hidden = slides.length < 2;
     };
+    hero.querySelectorAll('[data-hero-previous], [data-hero-next], [data-hero-dots]').forEach(control => {
+      control.hidden = slides.length < 2;
+    });
     pause?.addEventListener('click', () => { paused = !paused; syncPause(); restart(); });
     hero.addEventListener('mouseenter', restart);
     hero.addEventListener('mouseleave', restart);
@@ -108,7 +112,7 @@ document.addEventListener('DOMContentLoaded', () => {
     slides.forEach((_, index) => {
       const dot = document.createElement('button');
       dot.type = 'button';
-      dot.setAttribute('aria-label', `Show offer ${index + 1}`);
+      dot.setAttribute('aria-label', `Show slide ${index + 1}: ${slides[index].querySelector('h1, h2')?.textContent || 'SuryaVets'}`);
       dot.addEventListener('click', () => { showSlide(index); restart(); });
       dots?.appendChild(dot);
     });

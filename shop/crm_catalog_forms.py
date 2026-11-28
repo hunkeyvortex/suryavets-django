@@ -1,5 +1,6 @@
 """Explicit catalog fields: never accept stock or ownership fields from a product edit."""
 from django import forms
+from django.conf import settings
 from django.utils.text import slugify
 from .models import Product, ProductVariant, ProductImage
 
@@ -26,6 +27,12 @@ class ProductEditorForm(forms.ModelForm):
         self.fields['selling_price'].help_text = 'Enter the exact price customers pay. For products with packs, edit each pack price below.'
         self.fields['collections'].help_text = 'Optional. Hold Ctrl (Windows) or Command (Mac) to select multiple collections.'
         self.fields['image'].help_text = 'JPEG, PNG or WebP, up to 5 MB and 20 megapixels. Adds a new main image; existing photos are kept.'
+        if not settings.CRM_MEDIA_UPLOADS_ENABLED:
+            self.fields['image'].disabled = True
+            self.fields['image'].help_text = (
+                'New uploads are disabled until durable production media storage is configured. '
+                'Existing verified images can still be reviewed.'
+            )
         if not self.instance._state.adding:
             self.fields['slug'].disabled = True
             self.fields['slug'].help_text = 'Existing URLs are preserved for SEO.'
@@ -47,6 +54,8 @@ class ProductEditorForm(forms.ModelForm):
 
     def clean_image(self):
         image = self.cleaned_data.get('image')
+        if image and not settings.CRM_MEDIA_UPLOADS_ENABLED:
+            raise forms.ValidationError('New media uploads are not enabled for this environment.')
         if image and (image.size > 5 * 1024 * 1024 or image.image.width * image.image.height > 20000000
                       or image.image.format not in {'JPEG', 'PNG', 'WEBP'}):
             raise forms.ValidationError('Use a JPEG, PNG or WebP up to 5 MB and 20 megapixels.')
@@ -54,6 +63,8 @@ class ProductEditorForm(forms.ModelForm):
 
     def clean(self):
         data = super().clean()
+        if not settings.CRM_MEDIA_UPLOADS_ENABLED and self.files.get('image'):
+            self.add_error('image', 'New media uploads are not enabled for this environment.')
         if data.get('nutrition_reviewed') and (not data.get('nutrition_source') or not (data.get('ingredients') or data.get('nutrition_information'))):
             self.add_error('nutrition_reviewed', 'Provide product-specific information and its source URL before approving it for display.')
         if not self.instance._state.adding and data.get('version') != self.instance.updated_at.isoformat():

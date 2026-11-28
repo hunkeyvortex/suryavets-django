@@ -1,0 +1,24 @@
+{% extends 'base_shared.html' %}
+{% load asset_tags %}
+{% block title %}Shop by brand | Surya Vets{% endblock %}
+{% block meta_description %}Browse active Surya Vets products by brand.{% endblock %}
+{% block content %}
+<section class="discovery-page site-shell">
+  <nav class="discovery-breadcrumb" aria-label="Breadcrumb"><a href="{% url 'shop:index' %}">Home</a><span aria-hidden="true">›</span><span aria-current="page">Brands</span></nav>
+  <header class="discovery-heading"><span>TRUSTED NAMES</span><h1>Shop by Brand</h1><p>Explore active brands from the current SuryaVets catalogue. Counts reflect products presently listed on this website.</p></header>
+  <section class="brand-discovery-grid" aria-label="Product brands">
+    {% for brand in brands_page %}
+      <a class="brand-discovery-card" href="{% url 'shop:brand_detail' brand.slug %}">
+        <span class="brand-discovery-card__mark">
+          {% if brand.image %}<img src="{{ brand.image|media_url }}" alt="{{ brand.name }}" loading="{% if forloop.counter < 9 %}eager{% else %}lazy{% endif %}">
+          {% else %}<strong>{{ brand.name }}</strong>{% endif %}
+        </span>
+        <span class="brand-discovery-card__meta">{% if brand.image %}<strong>{{ brand.name }}</strong>{% endif %}<small>{{ brand.product_count }} product{{ brand.product_count|pluralize }}</small></span>
+      </a>
+    {% empty %}
+      <div class="discovery-empty"><h2>No brands are available yet</h2><a href="{% url 'shop:category_list' %}">Browse all products</a></div>
+    {% endfor %}
+  </section>
+  {% if is_paginated %}<nav class="discovery-pagination" aria-label="Brand pages">{% if page_obj.has_previous %}<a href="?page={{ page_obj.previous_page_number }}">Previous</a>{% endif %}<span>Page {{ page_obj.number }} of {{ page_obj.paginator.num_pages }}</span>{% if page_obj.has_next %}<a href="?page={{ page_obj.next_page_number }}">Next</a>{% endif %}</nav>{% endif %}
+</section>
+{% endblock %}

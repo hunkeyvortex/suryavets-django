@@ -33,8 +33,8 @@ class PetForm(forms.ModelForm):
 
 
 class ProfileForm(forms.ModelForm):
-    phone = forms.CharField(max_length=20, required=False)
-    email = forms.EmailField(disabled=True, help_text='Contact support to request a verified email change.')
+    phone = forms.CharField(label='Contact phone (not your login number)', max_length=20, required=False)
+    email = forms.EmailField(required=False, disabled=True, help_text='Contact support to request a verified email change.')
 
     class Meta:
         model = get_user_model()
@@ -46,8 +46,10 @@ class ProfileForm(forms.ModelForm):
         self.fields['phone'].initial = profile.phone if profile else ''
 
     def save(self, commit=True):
-        user = super().save(commit=commit)
+        user = super().save(commit=False)
         if commit:
+            # Do not overwrite a password reset concurrently with profile edits.
+            user.save(update_fields=['first_name', 'last_name'])
             CustomerProfile.objects.update_or_create(user=user, defaults={'phone': self.cleaned_data['phone']})
         return user
 

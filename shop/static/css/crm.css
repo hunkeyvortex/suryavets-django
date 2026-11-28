@@ -1,7 +1,7 @@
 :root{
-  --green:#087b4b;
-  --forest:#103d31;
-  --ink:#203c32;
+  --green:#007a43;
+  --forest:#00552f;
+  --ink:#173c2d;
   --muted:#62776d;
   --line:#dde7e0;
   --gold:#f5ba36;
@@ -98,6 +98,12 @@ button:hover,.button:hover{
   display:grid;
   gap:7px;
   margin-top:42px
+}
+.crm-nav-shell summary{
+  display:none
+}
+.crm-nav-shell:not([open]) nav{
+  display:grid
 }
 .sidebar nav a{
   padding:12px 16px;
@@ -517,7 +523,7 @@ main{
   .sidebar{
   position:static;
   width:100%;
-  padding:18px
+  padding:14px 16px
 }
 .brand{
   font-size:24px
@@ -525,15 +531,43 @@ main{
 .brand small{
   display:none
 }
-.sidebar nav{
+.crm-nav-shell{
+  margin-top:12px
+}
+.crm-nav-shell:not([open]) nav{
+  display:none
+}
+.crm-nav-shell summary{
+  min-height:44px;
+  border:1px solid rgba(255,255,255,.35);
+  border-radius:9px;
+  padding:10px 12px;
+  color:white;
+  cursor:pointer;
   display:flex;
-  flex-wrap:wrap;
+  align-items:center;
+  justify-content:space-between;
+  font-weight:700;
+  list-style:none
+}
+.crm-nav-shell summary::-webkit-details-marker{
+  display:none
+}
+.crm-nav-shell[open] summary span:last-child{
+  transform:rotate(45deg)
+}
+.sidebar nav{
+  display:grid;
+  grid-template-columns:repeat(2,minmax(0,1fr));
   gap:4px;
-  margin-top:15px
+  margin-top:8px
 }
 .sidebar nav a{
   font-size:13px;
-  padding:8px 10px
+  padding:10px 12px;
+  min-height:44px;
+  display:flex;
+  align-items:center
 }
 .sidebar-bottom{
   display:none
@@ -628,11 +662,58 @@ th,td{
   flex-wrap:wrap
 }
 
+.order-table,.customer-table{
+  min-width:0
+}
+.order-table thead,.customer-table thead{
+  position:absolute;
+  width:1px;
+  height:1px;
+  padding:0;
+  margin:-1px;
+  overflow:hidden;
+  clip:rect(0,0,0,0)
+}
+.order-table tbody,.customer-table tbody{
+  display:grid;
+  gap:12px
+}
+.order-table tr,.customer-table tr{
+  display:grid;
+  grid-template-columns:1fr 1fr;
+  border:1px solid var(--line);
+  border-radius:10px;
+  padding:8px 12px;
+  background:white
+}
+.order-table td,.customer-table td{
+  display:block;
+  border:0;
+  padding:8px 4px;
+  min-width:0;
+  overflow-wrap:anywhere
+}
+.order-table td::before,.customer-table td::before{
+  content:attr(data-label);
+  display:block;
+  color:var(--muted);
+  font-size:11px;
+  font-weight:650;
+  margin-bottom:3px
+}
+.order-table td:first-child,.order-table td:nth-child(2),.order-table td:nth-child(6),.order-table td:last-child,.customer-table td:first-child,.customer-table td:last-child{
+  grid-column:1/-1
+}
+.order-table td:last-child .button,.customer-table td:last-child .button{
+  width:100%
+}
+
 }
 
 .order-table {
    min-width: 650px;
 
 }
+@media(max-width:760px){.order-table{min-width:0}}
 input[type="checkbox"] { display: inline-block; width: 18px; height: 18px; accent-color: var(--green); }
 .order-snapshot-images{display:flex;gap:16px;flex-wrap:wrap}.order-snapshot-images figure{margin:0;max-width:180px}.order-snapshot-images img{object-fit:contain}.order-snapshot-images figcaption{font-size:12px;overflow-wrap:anywhere}

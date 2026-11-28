@@ -8,13 +8,15 @@ from django.contrib.auth import get_user_model
 from django.contrib.auth.models import AnonymousUser
 from django.core import signing
 from django.db import OperationalError, connections, close_old_connections
-from django.test import Client, TestCase, TransactionTestCase
+from django.test import Client, TestCase, TransactionTestCase, override_settings
 from django.urls import reverse
 
 from shop.forms import CheckoutForm
 from shop.models import Cart, CartItem, Category, Order, OrderItem, Product, ProductVariant
 from shop.services.cart import cart_items
 from shop.services.checkout import CheckoutError, place_order, review_token
+from shop.test_purchase_authorization import approve_fixture
+from shop.testing_delivery import TEST_DELIVERY_POLICY
 
 CHECKOUT_DATA = {
     'email': 'buyer@example.com', 'phone': '9999999999', 'shipping_name': 'Test Buyer',
@@ -24,13 +26,15 @@ CHECKOUT_DATA = {
 }
 
 
+@override_settings(SURYAVETS_DELIVERY_POLICY=TEST_DELIVERY_POLICY)
 class CheckoutSafetyTests(TestCase):
     def setUp(self):
         self.product = Product.objects.create(name='Checkout test', category=Category.objects.create(name='Dog'),
             base_price='100', selling_price='90', stock_quantity=5)
+        approve_fixture(self.product)
         self.client.post(reverse('shop:add_to_cart', args=[self.product.pk]), {'quantity': 2})
         self.cart = Cart.objects.get()
-        self.token = self.client.get(reverse('shop:checkout')).context['checkout_token']
+        self.token = self.client.post(reverse('shop:checkout'), {**CHECKOUT_DATA, 'action': 'review_delivery'}).context['checkout_token']
 
     def submit(self, **overrides):
         return self.client.post(reverse('shop:checkout'), {**CHECKOUT_DATA, 'checkout_token': self.token, **overrides})
@@ -83,20 +87,22 @@ class CheckoutSafetyTests(TestCase):
         self.product.refresh_from_db()
         self.assertEqual(self.product.stock_quantity, 5)
 
-    def test_checkout_shows_cod_and_disabled_online(self):
+    def test_checkout_hides_payment_until_delivery_review_and_never_lists_disabled_online(self):
         response = self.client.get(reverse('shop:checkout'))
+        self.assertNotContains(response, 'Cash on Delivery (COD)')
+        self.assertNotContains(response, 'Online Payment')
+        response = self.client.post(reverse('shop:checkout'), {**CHECKOUT_DATA, 'action': 'review_delivery'})
         self.assertContains(response, 'Cash on Delivery (COD)')
-        self.assertContains(response, 'Online Payment')
-        self.assertNotContains(response, 'Pay after order confirmation')
-        field = response.context['form']['payment_method']
-        online = next(choice for choice in field if choice.data['value'] == 'online')
-        self.assertTrue(online.data['attrs']['disabled'])
+        self.assertNotContains(response, 'Online Payment')
 
     def test_price_changes_require_fresh_review(self):
         Product.objects.filter(pk=self.product.pk).update(selling_price='95')
         response = self.submit()
-        self.assertContains(response, 'prices changed')
+        self.assertContains(response, 'requires catalog approval')
         self.assertFalse(Order.objects.exists())
+        approve_fixture(self.product)
+        response = self.submit()
+        self.assertContains(response, 'prices changed')
         self.token = response.context['checkout_token']
         self.assertEqual(self.submit().status_code, 302)
         self.assertEqual(Order.objects.get().subtotal, Decimal('190'))
@@ -110,7 +116,7 @@ class CheckoutSafetyTests(TestCase):
         for token in ('', 'tampered'):
             self.assertContains(self.submit(checkout_token=token), 'expired or is invalid')
         with patch('django.core.signing.time.time', return_value=time.time() - 3601):
-            expired = review_token(self.cart, list(cart_items(self.cart)))
+            expired = review_token(self.cart, list(cart_items(self.cart)), postal_code='400001')
         self.assertContains(self.submit(checkout_token=expired), 'expired or is invalid')
         self.assertContains(self.client.post(reverse('shop:checkout'), CHECKOUT_DATA), 'expired or is invalid')
         foreign_cart = Cart.objects.create()
@@ -130,8 +136,9 @@ class CheckoutSafetyTests(TestCase):
 
     def test_variant_stock_deducted_and_parent_counter_updated(self):
         variant = ProductVariant.objects.create(product=self.product, name='Pack', price_override=100, selling_price=90, stock_quantity=5)
+        approve_fixture(self.product)
         self.cart.items.update(product_variant=variant)
-        self.token = self.client.get(reverse('shop:checkout')).context['checkout_token']
+        self.token = review_token(self.cart, list(cart_items(self.cart)), postal_code='400001')
         self.assertEqual(self.submit().status_code, 302)
         variant.refresh_from_db(); self.product.refresh_from_db()
         self.assertEqual(variant.stock_quantity, 3)
@@ -140,15 +147,15 @@ class CheckoutSafetyTests(TestCase):
 
     def test_duplicate_cart_lines_cannot_bypass_stock_limit(self):
         CartItem.objects.create(cart=self.cart, product=self.product, quantity=4)
-        self.token = self.client.get(reverse('shop:checkout')).context['checkout_token']
+        self.token = review_token(self.cart, list(cart_items(self.cart)), postal_code='400001')
         self.assertContains(self.submit(), 'not enough stock')
         self.product.refresh_from_db(); self.assertEqual(self.product.stock_quantity, 5)
 
-    def test_untracked_simple_product_does_not_change_inventory(self):
+    def test_inventory_policy_change_invalidates_approval(self):
         self.product.track_inventory = False; self.product.stock_quantity = 0; self.product.save()
-        self.assertEqual(self.submit().status_code, 302)
+        self.assertContains(self.submit(), 'requires catalog approval')
         self.product.refresh_from_db(); self.assertEqual(self.product.stock_quantity, 0)
-        self.assertFalse(Order.objects.get().stock_deducted)
+        self.assertFalse(Order.objects.exists())
 
     def test_failed_order_write_rolls_back_stock(self):
         with patch('shop.services.checkout.OrderItem.objects.bulk_create', side_effect=RuntimeError('test failure')):
@@ -188,14 +195,14 @@ class CheckoutSafetyTests(TestCase):
         user = get_user_model().objects.create_user('reader')
         client = Client(); client.force_login(user)
         response = client.get(reverse('shop:cart'))
-        self.assertEqual(response.context['shipping'], Decimal('0'))
+        self.assertIsNone(response.context['shipping'])
         self.assertFalse(Cart.objects.filter(user=user).exists())
 
     def test_two_independent_carts_cannot_both_buy_last_stock(self):
         self.product.stock_quantity = 2; self.product.save()
         second = Cart.objects.create()
         CartItem.objects.create(cart=second, product=self.product, quantity=2)
-        token = review_token(second, list(cart_items(second)))
+        token = review_token(second, list(cart_items(second)), postal_code='400001')
         self.assertEqual(self.submit().status_code, 302)
         form = CheckoutForm(CHECKOUT_DATA); self.assertTrue(form.is_valid())
         with self.assertRaises(CheckoutError):
@@ -207,7 +214,7 @@ class CheckoutSafetyTests(TestCase):
         owner = get_user_model().objects.create_user('owner')
         self.client.force_login(owner)
         self.client.post(reverse('shop:add_to_cart', args=[self.product.pk]), {'quantity': 1})
-        self.token = self.client.get(reverse('shop:checkout')).context['checkout_token']
+        self.token = self.client.post(reverse('shop:checkout'), {**CHECKOUT_DATA, 'action': 'review_delivery'}).context['checkout_token']
         response = self.submit()
         order = Order.objects.get()
         self.assertEqual(order.user_id, owner.pk)
@@ -219,13 +226,15 @@ class CheckoutSafetyTests(TestCase):
         self.assertEqual(self.client.get(reverse('shop:order_detail', args=[order.pk])).status_code, 404)
 
 
+@override_settings(SURYAVETS_DELIVERY_POLICY=TEST_DELIVERY_POLICY)
 class ConcurrentCheckoutTests(TransactionTestCase):
     def setUp(self):
         self.product = Product.objects.create(name='Last unit', category=Category.objects.create(name='Dog'), base_price=100, stock_quantity=1)
+        approve_fixture(self.product)
         self.carts = [Cart.objects.create(), Cart.objects.create()]
         for cart in self.carts:
             CartItem.objects.create(cart=cart, product=self.product, quantity=1)
-        self.tokens = [review_token(cart, list(cart_items(cart))) for cart in self.carts]
+        self.tokens = [review_token(cart, list(cart_items(cart)), postal_code='400001') for cart in self.carts]
         form = CheckoutForm(CHECKOUT_DATA); form.is_valid(); self.data = form.cleaned_data
 
     def run_race(self, same_cart):

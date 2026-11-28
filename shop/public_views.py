@@ -2,7 +2,9 @@ import logging
 from urllib.parse import urlsplit
 from django.conf import settings
 from django.contrib import messages
-from django.contrib.auth.views import PasswordResetView
+from django.contrib.auth.views import PasswordResetView, PasswordResetConfirmView
+from django.contrib.auth.forms import PasswordResetForm
+from django.contrib.auth import get_user_model
 from django.http import JsonResponse
 from django.shortcuts import render, redirect
 from django.urls import reverse_lazy
@@ -39,7 +41,19 @@ def newsletter(request):
     NewsletterSubscription.objects.get_or_create(email=form.cleaned_data['email'].lower(), defaults={'consent_at': timezone.now()})
     return JsonResponse({'success': True, 'message': 'Your request is recorded. Existing opt-outs are respected.'})
 
+class LegacyPasswordResetForm(PasswordResetForm):
+    def get_users(self, email):
+        users = list(get_user_model().objects.filter(email__iexact=email)[:2])
+        if len(users) != 1:
+            return []
+        user = users[0]
+        if user.is_staff or user.is_superuser or hasattr(user, 'mobile_identity'):
+            return []
+        return super().get_users(email)
+
+
 class SafePasswordResetView(PasswordResetView):
+    form_class = LegacyPasswordResetForm
     template_name = 'registration/reset_form.html'
     email_template_name = 'registration/reset_email.txt'
     html_email_template_name = 'registration/reset_email.html'
@@ -56,3 +70,11 @@ class SafePasswordResetView(PasswordResetView):
             except Exception:
                 logging.getLogger(__name__).warning('Password reset delivery unavailable')
         return redirect(self.success_url)
+
+
+class LegacyPasswordResetConfirmView(PasswordResetConfirmView):
+    def get_user(self, uidb64):
+        user = super().get_user(uidb64)
+        if user and (user.is_staff or user.is_superuser or hasattr(user, 'mobile_identity')):
+            return None
+        return user

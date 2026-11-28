@@ -1,4 +1,4 @@
-"""Real review workflow tests; storefront restrictions are deliberately not enabled."""
+"""Real review workflow tests, including fail-closed storefront authorization."""
 from decimal import Decimal
 from django.contrib.auth import get_user_model
 from django.contrib.auth.models import Permission
@@ -43,12 +43,15 @@ class CatalogApprovalTests(TestCase):
         self.assertEqual(InventoryMovement.objects.count(), 0)
         self.assertEqual(Order.objects.count(), 0)
 
-    def test_review_only_keeps_existing_storefront_and_cart_behavior(self):
+    def test_review_required_before_cart_acceptance(self):
         self.client.logout()
         self.assertEqual(self.client.get(reverse('shop:product_detail', args=[self.product.slug])).status_code, 200)
         response = self.client.post(reverse('shop:add_to_cart', args=[self.product.pk]), {'variant_id': self.pack.pk})
         self.assertEqual(response.status_code, 302)
         from shop.models import CartItem
+        self.assertFalse(CartItem.objects.exists())
+        self.approve()
+        self.client.post(reverse('shop:add_to_cart', args=[self.product.pk]), {'variant_id': self.pack.pk})
         self.assertEqual(CartItem.objects.get().product_variant, self.pack)
 
     def test_staff_without_explicit_permission_cannot_approve(self):

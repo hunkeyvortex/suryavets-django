@@ -7,10 +7,6 @@ from shop.models import Cart
 
 
 SESSION_CART_KEY = 'suryavets_cart_id'
-FREE_DELIVERY_THRESHOLD = Decimal('499.00')
-STANDARD_SHIPPING_COST = Decimal('50.00')
-
-
 def get_cart(request, *, create=True):
     """Return the current user's cart or a cart identified by their Django session."""
     if request.user.is_authenticated:
@@ -38,16 +34,21 @@ def cart_items(cart):
     return cart.items.select_related('product', 'product_variant', 'product_variant__product', 'product_variant__image').prefetch_related('product__images')
 
 
-def cart_totals(items):
+def cart_totals(items, postal_code=''):
     subtotal = sum((item.total_price for item in items), Decimal('0.00'))
-    shipping = Decimal('0.00') if not items or subtotal >= FREE_DELIVERY_THRESHOLD else STANDARD_SHIPPING_COST
+    from .delivery import quote_delivery
+    delivery = quote_delivery(postal_code, subtotal)
+    shipping = delivery.shipping if delivery.serviceable else None
+    threshold = delivery.free_shipping_threshold
     return {
         'subtotal': subtotal,
         'shipping': shipping,
-        'total': subtotal + shipping,
+        'total': subtotal + (shipping or Decimal('0.00')),
         'total_items': sum(item.quantity for item in items),
-        'amount_until_free_delivery': max(FREE_DELIVERY_THRESHOLD - subtotal, Decimal('0.00')),
-        'free_delivery_threshold': FREE_DELIVERY_THRESHOLD,
+        'amount_until_free_delivery': max(threshold - subtotal, Decimal('0.00')) if threshold is not None else None,
+        'free_delivery_threshold': threshold,
+        'delivery_quote': delivery,
+        'delivery_calculated': delivery.serviceable,
     }
 
 
@@ -65,8 +66,10 @@ def cart_snapshot(cart):
                    'line_total': 'Unavailable' if item.purchase_issue else currency(item.total_price),
                    'unit_price': 'Unavailable' if item.purchase_issue else currency((item.product_variant or item.product).current_price)} for item in items],
         'total_items': totals['total_items'],
-        'subtotal': currency(totals['subtotal']), 'shipping': currency(totals['shipping']),
-        'total': currency(totals['total']), 'free_delivery': totals['shipping'] == 0,
-        'progress': str(totals['subtotal']), 'threshold': str(totals['free_delivery_threshold']),
-        'delivery_remaining': currency(totals['amount_until_free_delivery']),
+        'subtotal': currency(totals['subtotal']),
+        'shipping': currency(totals['shipping']) if totals['shipping'] is not None else 'Calculated at checkout',
+        'total': currency(totals['total']), 'free_delivery': totals['shipping'] == 0 if totals['shipping'] is not None else False,
+        'delivery_calculated': totals['delivery_calculated'],
+        'progress': str(totals['subtotal']), 'threshold': str(totals['free_delivery_threshold'] or 0),
+        'delivery_remaining': currency(totals['amount_until_free_delivery']) if totals['amount_until_free_delivery'] is not None else '',
     }

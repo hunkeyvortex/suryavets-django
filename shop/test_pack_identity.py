@@ -43,6 +43,8 @@ class PackIdentityTests(TestCase):
         self.assertIsNone(other.variant_family_id)
 
     def test_verified_siblings_remain_one_card_and_preserve_exact_choice(self):
+        from shop.testing_approval import approve_sale
+        approve_sale(self.root); approve_sale(self.member)
         response = self.client.get(reverse('shop:category_list'))
         self.assertEqual(list(response.context['products']), [self.root])
         response = self.client.get(self.url, {'variant': self.large.pk})

@@ -14,7 +14,7 @@ def variant_options(product, variants):
             continue
         price, regular = variant.current_price, variant.original_price
         from .purchasing import purchase_state
-        state = purchase_state(variant.product, variant)
+        state = purchase_state(variant.product, variant, presentation=True)
         saving = max(Decimal(0), regular - price) if state.allowed else Decimal(0)
         from .pack_images import pack_photos
         photos = pack_photos(variant)

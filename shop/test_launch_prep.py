@@ -18,6 +18,8 @@ class LaunchPrepTests(TestCase):
         self.category = Category.objects.create(name='Dog', reference_path='/collections/dog')
         self.product = Product.objects.create(name='Known food', category=self.category, base_price=100)
         self.variant = ProductVariant.objects.create(product=self.product, name='1 KG', stock_quantity=10)
+        from shop.testing_approval import approve_sale
+        approve_sale(self.product)
 
     def test_contact_validation_persistence_privacy_and_limit(self):
         self.assertEqual(self.client.post('/contact/', {}).status_code, 400)

@@ -45,11 +45,6 @@
     summary[1].textContent = data.free_delivery ? 'Free' : data.shipping;
     summary[1].classList.toggle('basket-free', data.free_delivery);
     document.querySelector('[data-basket-total]').textContent = data.total;
-    const delivery = document.querySelector('.basket-delivery');
-    delivery.querySelector('strong').textContent = data.free_delivery ? 'Your delivery is on us' : 'A little closer to free delivery';
-    delivery.querySelector('p').textContent = data.free_delivery ? "You've unlocked free delivery for this basket." : `Add ${data.delivery_remaining} more to your basket.`;
-    delivery.querySelector('progress').max = data.threshold;
-    delivery.querySelector('progress').value = data.progress;
     document.querySelectorAll('.cart-badge').forEach(b => { b.textContent = data.total_items; });
     document.querySelector('.header-action--cart')?.setAttribute('aria-label', `Cart, ${data.total_items} items`);
     document.querySelectorAll('.sv-dock-badge').forEach(b => { b.textContent = data.total_items; });
@@ -119,6 +114,9 @@
     failed = false;
     states.forEach(state => { if (state.dirty && state.input.checkValidity()) pending.set(state, state.input.value); else pending.delete(state); });
     flush(); sync();
+  });
+  document.querySelector('[data-clear-cart]')?.addEventListener('submit', event => {
+    if (!window.confirm('Clear every item from your cart?')) event.preventDefault();
   });
   checkout?.addEventListener('click', event => {
     if (purchaseBlocked) {

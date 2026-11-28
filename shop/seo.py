@@ -12,13 +12,49 @@ from .models import Product, Category
 
 PRIVATE = ('/account/', '/accounts/', '/crm/', '/admin/', '/cart/', '/checkout/', '/login/', '/register/', '/password-reset/', '/reset/', '/search/')
 
+
+class MaintenanceModeMiddleware:
+    """Stop requests before sessions, authentication, throttles or views can write."""
+
+    def __init__(self, get_response):
+        self.get_response = get_response
+
+    def __call__(self, request):
+        if not settings.MAINTENANCE_MODE:
+            return self.get_response(request)
+        if request.method in ('GET', 'HEAD') and request.path == '/health/':
+            return self.get_response(request)
+        response = HttpResponse(
+            '<!doctype html><html lang="en"><meta charset="utf-8">'
+            '<meta name="viewport" content="width=device-width,initial-scale=1">'
+            '<title>SuryaVets maintenance</title>'
+            '<main style="max-width:40rem;margin:12vh auto;padding:2rem;font:1rem/1.6 system-ui,sans-serif">'
+            '<h1>We will be back shortly</h1>'
+            '<p>SuryaVets is completing a carefully controlled update. Please try again in a few minutes.</p>'
+            '</main></html>',
+            status=503,
+            content_type='text/html; charset=utf-8',
+        )
+        response['Retry-After'] = '120'
+        response['Cache-Control'] = 'no-store'
+        response['X-Robots-Tag'] = 'noindex, nofollow'
+        return response
+
+
 class IndexingMiddleware:
     def __init__(self, get_response):
         self.get_response = get_response
     def __call__(self, request):
-        if request.method == 'POST' and request.path in ('/login/', '/crm/login/', '/admin/login/'):
+        if request.method == 'POST' and request.path in ('/login/', '/login/legacy-email/', '/crm/login/', '/admin/login/'):
             from .services.throttling import allowed
-            identity = (request.POST.get('email') or request.POST.get('username') or '').strip().lower()
+            identity = (request.POST.get('phone') or request.POST.get('email') or request.POST.get('username') or '').strip().lower()
+            if request.POST.get('phone'):
+                from .services.mobile_numbers import normalize_mobile
+                from django.core.exceptions import ValidationError
+                try:
+                    identity = normalize_mobile(identity)
+                except ValidationError:
+                    pass
             ip_ok = allowed(request, 'login-ip', limit=100)
             identity_ok = allowed(request, 'login-identity', limit=20, identity=identity)
             if not ip_ok or not identity_ok:
@@ -40,11 +76,16 @@ def origin(request):
 def health(request):
     try:
         with connection.cursor() as cursor:
+            if settings.MAINTENANCE_MODE:
+                cursor.execute('SHOW transaction_read_only')
+                row = cursor.fetchone()
+                if not row or str(row[0]).lower() != 'on':
+                    return JsonResponse({'status': 'unavailable'}, status=503)
             cursor.execute('SELECT 1')
             cursor.fetchone()
     except Exception:
         return JsonResponse({'status': 'unavailable'}, status=503)
-    return JsonResponse({'status': 'ok'})
+    return JsonResponse({'status': 'maintenance' if settings.MAINTENANCE_MODE else 'ok'})
 
 @require_safe
 def robots(request):

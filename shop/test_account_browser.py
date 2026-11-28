@@ -15,6 +15,8 @@ class AccountBrowserTests(StaticLiveServerTestCase):
         get_user_model().objects.create_superuser('account-staff', email='account-staff@example.com', password='Account-fixture-921!')
         product = Product.objects.create(name='Nutrition fixture', category=Category.objects.create(name='Dog'), base_price=100)
         variant = ProductVariant.objects.create(product=product, name='5 KG', selling_price=100, stock_quantity=20)
+        from shop.testing_approval import approve_sale
+        approve_sale(product)
         order = Order.objects.create(user=buyer, email=buyer.email, phone='9876543210', shipping_name='Test Parent',
             shipping_address_line_1='1 Test Street', shipping_city='Mumbai', shipping_state='Maharashtra', shipping_postal_code='400001',
             subtotal=100, total=100, payment_method='cash_on_delivery')

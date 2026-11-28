@@ -1,0 +1,8 @@
+{% extends 'auth_base.html' %}
+{% block title %}{{ title }} | SuryaVets{% endblock %}
+{% block auth_content %}
+<p class="auth-kicker">SECURE ACCOUNT ACCESS</p><h1>{{ title }}</h1><p class="auth-intro">{{ intro }}</p>
+<form method="post" class="auth-form">{% csrf_token %}{% include 'includes/auth_fields.html' %}<button class="auth-submit" type="submit">{{ button }}</button></form>
+{% if resend %}<p class="auth-switch"><a href="{% if request.session.mobile_purpose == 'enroll' %}{% url 'shop:mobile_enroll' %}{% else %}{% url 'shop:mobile_reset' %}{% endif %}">Request another code</a></p>{% endif %}
+<p class="auth-switch"><a href="{% url 'shop:login' %}">Back to login</a></p><p class="auth-support">Legacy email-only account? <a href="{% url 'shop:password_reset' %}">Email recovery</a> · <a href="{% url 'shop:contact' %}">Contact support</a></p>
+{% endblock %}

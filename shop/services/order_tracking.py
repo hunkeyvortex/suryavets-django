@@ -13,7 +13,7 @@ def record_event(order, status, *, kind='order', actor=None, internal_note='', c
     event = OrderStatusHistory.objects.create(order=order, kind=kind, status=status,
         timestamp=timezone.now(), changed_by=actor, internal_note=internal_note, customer_note=customer_note)
     audience = ('admin' if status == 'pending' else 'customer' if status == 'confirmed' else None) if kind == 'order' else None
-    if audience:
+    if audience and (audience != 'customer' or order.email):
         from django.conf import settings
         # Preserve legacy audit rows without re-enrolling or replaying them.
         legacy = OrderNotification.objects.filter(event__order=order, channel='email',

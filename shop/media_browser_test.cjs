@@ -9,6 +9,10 @@ const path = require('node:path');
   try {
     const page=await browser.newPage(); const errors=[];
     page.on('pageerror',e=>errors.push(e.message));
+    await page.route('https://example.com/test-photo-*.png', async route => {
+      const second=route.request().url().includes('test-photo-2');
+      await route.fulfill({contentType:'image/svg+xml',body:`<svg xmlns="http://www.w3.org/2000/svg" width="100" height="160"><rect width="100" height="160" fill="${second ? '#efddb9' : '#dbead4'}"/></svg>`});
+    });
     await page.goto(origin+'/product/gallery-test-product/');
     for(const width of [320,360,375,390,412,430,768,1024,1440]) {
       await page.setViewportSize({width,height:900});

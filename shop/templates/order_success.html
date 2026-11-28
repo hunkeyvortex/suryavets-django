@@ -10,7 +10,10 @@
   <p class="receipt-eyebrow">THANK YOU FOR SHOPPING WITH US</p><h1>Order placed successfully!</h1><h2>#{{ order.order_number }}</h2>
   <p>Your order has been received. You can follow its progress below.</p>
   <p class="receipt-payment">{{ order.payment_method_label }} · {{ order.get_payment_status_display }}<br>{% if order.payment_status == 'paid' %}Payment confirmed.{% elif order.payment_method == 'cash_on_delivery' %}Pay on delivery. No online payment has been collected.{% else %}Payment has not been confirmed.{% endif %}</p>
+  <section class="receipt-section"><h3>Purchased items</h3>{% for item in order.items.all %}<div class="receipt-item"><span>{{ item.product_name }}{% if item.variant_name %} · {{ item.variant_name }}{% endif %} × {{ item.quantity }}</span><strong>₹{{ item.line_total }}</strong></div>{% endfor %}</section>
   {% include 'includes/order_totals.html' %}
+  <section class="receipt-section"><h3>Delivery address</h3><address>{{ order.shipping_name }}<br>{{ order.shipping_address_line_1 }}{% if order.shipping_address_line_2 %}<br>{{ order.shipping_address_line_2 }}{% endif %}<br>{{ order.shipping_city }}, {{ order.shipping_state }} {{ order.shipping_postal_code }}<br>{{ order.phone }}</address></section>
+  <p class="receipt-status"><strong>Order status:</strong> {{ order.get_status_display }}</p>
   <div class="receipt-actions">{% if order.user_id %}<a class="receipt-button" href="{% url 'shop:order_number' order.order_number %}">View order</a><a class="receipt-button secondary" href="{% url 'shop:order_number' order.order_number %}#tracking">Track your order</a>{% endif %}<a class="receipt-button secondary" href="{% url 'shop:category_list' %}">Continue shopping</a></div>
   {% if not order.user_id %}<p>Keep your order number for support. Guest orders remain available in this browser session.</p>{% endif %}
   <p><a href="{% url 'shop:contact' %}">Contact support</a></p>

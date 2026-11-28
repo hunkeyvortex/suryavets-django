@@ -4,14 +4,17 @@ from django.core import signing
 from django.core.exceptions import PermissionDenied
 from django.core.management import call_command
 from django.db.models import F
-from django.test import Client, TestCase
+from django.test import Client, TestCase, override_settings
 from django.urls import reverse
 
 from shop.models import Cart, CartItem, Category, CRMActivity, InventoryMovement, Order, Product, ProductVariant
 from shop.services.crm import CRMError, adjustment_token, adjust_inventory, transition_order
 from shop.test_checkout import CHECKOUT_DATA
+from shop.testing_approval import approve_sale
+from shop.testing_delivery import TEST_DELIVERY_POLICY
 
 
+@override_settings(SURYAVETS_DELIVERY_POLICY=TEST_DELIVERY_POLICY)
 class CRMTests(TestCase):
     @classmethod
     def setUpTestData(cls):
@@ -27,12 +30,13 @@ class CRMTests(TestCase):
         self.product = Product.objects.create(name='CRM test product', category=self.category, base_price=100, stock_quantity=10)
 
     def checkout(self, product=None, variant=None):
+        approve_sale(product or self.product)
         payload = {'quantity': 2}
         if variant:
             payload['variant_id'] = variant.pk
         response = self.client.post(reverse('shop:add_to_cart', args=[(product or self.product).pk]), payload)
         self.assertEqual(response.status_code, 302)
-        token = self.client.get(reverse('shop:checkout')).context['checkout_token']
+        token = self.client.post(reverse('shop:checkout'), {**CHECKOUT_DATA, 'action': 'review_delivery'}).context['checkout_token']
         self.client.post(reverse('shop:checkout'), {**CHECKOUT_DATA, 'checkout_token': token})
         return Order.objects.latest('created_at')
 
@@ -84,7 +88,10 @@ class CRMTests(TestCase):
     def test_untracked_product_is_not_invented_on_cancel(self):
         self.product.track_inventory = False
         self.product.save()
-        order = self.checkout()
+        # Historical untracked orders can be cancelled; new ones cannot obtain
+        # current CRM approval. Do not bypass checkout to create a new sale.
+        order = Order.objects.create(total=200,subtotal=200,status='pending',
+            payment_method='cash_on_delivery',inventory_recorded=True,stock_deducted=False)
         self.assertFalse(order.stock_deducted)
         transition_order(self.manager, order.pk, 'pending', 'cancelled', 'Customer changed mind')
         self.product.refresh_from_db()

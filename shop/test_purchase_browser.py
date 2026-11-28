@@ -22,6 +22,8 @@ class PurchaseBrowserTests(StaticLiveServerTestCase):
         product = Product.objects.create(name='Complete flow fixture', slug='complete-flow-fixture', category=Category.objects.create(name='Dog'), base_price='3500')
         small = ProductVariant.objects.create(product=product, name='1.5 KG', selling_price='1050', stock_quantity=10)
         large = ProductVariant.objects.create(product=product, name='5 KG', selling_price='2950', stock_quantity=3)
+        from shop.testing_approval import approve_sale
+        approve_sale(product)
         def gateway(path, payload=None):
             if payload is not None:
                 return {**payload, 'id':'order_browser'}

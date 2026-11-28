@@ -2,12 +2,15 @@
 (() => {
   document.querySelectorAll('[data-product-card]').forEach(card => {
     const form = card.querySelector('[data-card-form]');
-    const add = form.querySelector('[data-card-add]');
     const photo = card.querySelector('[data-card-image]');
     const missing = card.querySelector('[data-card-photo-missing]');
-    const showMissing = () => { photo.hidden = true; missing.hidden = false; };
-    photo.addEventListener('error', showMissing);
-    if (photo.getAttribute('src') && photo.complete && !photo.naturalWidth) showMissing();
+    const showMissing = () => { if (photo) photo.hidden = true; if (missing) missing.hidden = false; };
+    photo?.addEventListener('error', showMissing);
+    if (photo?.getAttribute('src') && photo.complete && !photo.naturalWidth) showMissing();
+    // Unavailable catalogue cards intentionally have no purchase form. Their
+    // image fallback and details link still work without initializing controls.
+    if (!form) return;
+    const add = form.querySelector('[data-card-add]');
     let available = !add.disabled;
     const updateAvailability = () => {
       add.disabled = !available;
@@ -29,7 +32,9 @@
       const badge = card.querySelector('[data-card-badge]');
       badge.textContent = data.badge;
       badge.hidden = data.sale !== '1';
-      card.querySelector('[data-card-stock]').textContent = available ? 'In stock' : 'Out of stock';
+      const stock = card.querySelector('[data-card-stock]');
+      stock.textContent = available ? 'Available' : 'Currently unavailable';
+      stock.classList.toggle('is-unavailable', !available);
       card.querySelector('[data-card-selected]').textContent = `${data.name} selected`;
       card.querySelector('[data-card-from]')?.setAttribute('hidden', '');
       const image = card.querySelector('[data-card-image]');
@@ -81,7 +86,7 @@
         const regular = form.querySelector('[data-card-regular]');
         preview.append(price);
         if (!regular.hidden) { const mrp = document.createElement('del'); mrp.textContent = regular.textContent; preview.append(mrp); }
-        const context = document.createElement('small'); context.textContent = form.querySelector('[data-card-selected]').textContent;
+        const context = document.createElement('small'); context.textContent = card.querySelector('[data-card-selected]')?.textContent || 'Choose an available pack';
         preview.append(context);
       };
       refresh(); form.addEventListener('change', refresh);

@@ -1,16 +1,15 @@
-{% load static seo_tags analytics_tags %}
+{% load static seo_tags analytics_tags asset_tags %}
 <!doctype html>
 <html lang="en">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
+  <link rel="icon" href="{% static 'images/Suryavets-Logo-Pets.jpg' %}" type="image/jpeg">
   {% seo_metadata %}
   <link rel="stylesheet" href="{% static 'css/public-forms.css' %}">
   <meta name="description" content="{% block meta_description %}Surya Vets — trusted pet pharmacy, food and supplies.{% endblock %}">
   <title>{% block title %}Surya Vets | Pet's Lifeline{% endblock %}</title>
-  <link rel="preconnect" href="https://fonts.googleapis.com">
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Fredoka:wght@400;500;600;700&family=Poppins:wght@400;500;600;700&display=swap" rel="stylesheet">
+  {# Storefront typography is deliberately local/system based: no paid or remote font dependency. #}
   <link rel="stylesheet" href="{% static 'css/main.css' %}">
   <link rel="stylesheet" href="{% static 'css/storefront.css' %}">
   <link rel="stylesheet" href="{% static 'css/navigation.css' %}">
@@ -22,8 +21,10 @@
   <link rel="stylesheet" href="{% static 'css/mobile-commerce.css' %}">
   {% block page_styles %}{% endblock %}
   <link rel="stylesheet" href="{% static 'css/image-polish.css' %}">
+  <link rel="stylesheet" href="{% versioned_static 'css/surya-phase1.css' %}">
+  {% block homepage_styles %}{% endblock %}
 </head>
-<body>
+<body class="{% block body_class %}{% endblock %}">
   <a class="skip-link" href="#main-content">Skip to content</a>
   {% include 'includes/announcement_bar.html' %}
   {% include 'includes/header.html' %}
@@ -41,7 +42,7 @@
 
   {% include 'includes/footer.html' %}
   {% include 'includes/mobile_dock.html' %}
-  <script src="{% static 'js/storefront.js' %}" defer></script>
+  <script src="{% versioned_static 'js/storefront.js' %}" defer></script>
   {% commerce_events %}<script src="{% static 'js/commerce-events.js' %}" defer></script>
   <script src="{% static 'js/navigation.js' %}" defer></script>
   <script src="{% static 'js/product-cards.js' %}" defer></script>

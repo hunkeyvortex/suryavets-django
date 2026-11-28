@@ -10,7 +10,7 @@
 .basket-eyebrow { font-size: 10px; font-weight: 600; letter-spacing: 1.7px; color: #657c59; margin: 0 0 10px; }
 .basket-heading h1 { font-size: clamp(30px,3.3vw,42px); color: #174530; line-height: 1.2; letter-spacing: -1px; margin: 0 0 12px; }
 .basket-heading p:not(.basket-eyebrow) { color: #72806e; font-size: 13px; margin: 0; }
-.basket-heading > a { font-size: 12px; color: #287447; white-space: nowrap; }
+.basket-heading > form { margin: 0; }.basket-heading > form button { min-height: 44px; border: 0; background: transparent; color: #287447; font: 600 12px/1.3 inherit; cursor: pointer; }
 .basket-layout { display: grid; grid-template-columns: minmax(0,1.7fr) minmax(320px,1fr); gap: 28px; align-items: start; }
 .basket-main, .basket-product-info { min-width: 0; }
 .basket-delivery { display: flex; gap: 16px; align-items: center; background: #edf4e7; border: 1px solid #dae7cc; padding: 19px 22px; border-radius: 13px; margin-bottom: 20px; }
@@ -65,6 +65,11 @@
 .basket-checkout { display: flex; align-items: center; justify-content: space-between; gap: 12px; background: #09994f; color: white; border-radius: 9px; min-height: 54px; padding: 15px 18px; font-size: 13px; font-weight: 600; box-shadow: 0 6px 14px #1c8b3820; }
 .basket-checkout:hover { background: #087c41; color: white; }
 .basket-payment-note { color: #7b866f; text-align: center; font-size: 10px; line-height: 1.9; margin: 15px 0 0; }
+.basket-trust { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: 8px; margin-top: 14px; border: 1px solid #dfe9df; border-radius: 13px; padding: 14px 8px; background: #f3faf5; }
+.basket-trust > div { display: grid; justify-items: center; gap: 5px; min-width: 0; text-align: center; }
+.basket-trust svg { width: 23px; height: 23px; color: #09894a; }
+.basket-trust strong { color: #214832; font-size: 9px; line-height: 1.35; }
+.basket-trust small { color: #718075; font-size: 7px; line-height: 1.35; }
 .basket-help { display: flex; justify-content: center; align-items: center; gap: 12px; padding: 22px 10px; color: #759067; }
 .basket-help strong { display: block; font-size: 11px; font-weight: 500; color: #566f48; }
 .basket-help a { color: #35794c; font-size: 10px; text-decoration: underline; }
@@ -83,24 +88,42 @@
 .basket-page :is(a,button,input):focus-visible { outline: 3px solid #d7b351; outline-offset: 2px; }
 @media (max-width: 900px) { .basket-layout { grid-template-columns: minmax(0,1fr); gap: 18px; max-width: 680px; margin: auto; } .basket-summary { position: static; } }
 @media (max-width: 580px) {
-  .basket-page { padding: 24px 16px 40px; }
-  .basket-progress { gap: 8px; font-size: 9px; margin-bottom: 27px; }
-  .basket-progress i { width: 18px; }
-  .basket-heading { display: block; margin-bottom: 23px; }
-  .basket-heading > a { display: inline-block; margin-top: 16px; }
-  .basket-heading h1 { font-size: 31px; }
-  .basket-heading p:not(.basket-eyebrow) { font-size: 12px; }
-  .basket-eyebrow { font-size: 9px; }
-  .basket-delivery { padding: 16px; gap: 12px; }
-  .basket-products { padding: 0 16px; }
-  .basket-product { grid-template-columns: 78px minmax(0,1fr); gap: 12px; padding: 20px 0; }
-  .basket-image { height: 94px; }
-  .basket-product h3 { font-size: 13px; }
+  .basket-page { padding: 18px 14px 36px; background: #fff; }
+  .basket-progress { display: none; }
+  .basket-heading { display: flex; align-items: center; margin-bottom: 14px; }
+  .basket-heading > form { margin-left: auto; }.basket-heading > form button { font-size: 11px; }
+  .basket-heading h1 { margin: 0; font-size: 22px; letter-spacing: -.35px; }
+  .basket-heading p,
+  .basket-heading .basket-eyebrow { display: none; }
+  .basket-layout { gap: 18px; }
+  .basket-delivery { display: none; }
+  .basket-products { border: 0; border-radius: 0; padding: 0; }
+  .basket-products-heading { display: none; }
+  .basket-product { grid-template-columns: 78px minmax(0,1fr); gap: 11px; padding: 15px 0; }
+  .basket-image { height: 88px; border-radius: 9px; }
+  .basket-brand { margin-bottom: 3px; font-size: 10px; }
+  .basket-product h3 { margin-bottom: 2px; font-size: 13px; line-height: 1.4; }
+  .basket-variant { margin-bottom: 3px; padding: 2px 6px; font-size: 10px; }
+  .basket-unit { margin-bottom: 7px; font-size: 11px; }
+  .basket-stepper { border-radius: 6px; }
+  .basket-stepper button { width: 32px; height: 34px; font-size: 16px; }
+  .basket-stepper input { width: 34px; height: 34px; font-size: 12px; }
   .basket-line-total { grid-column: 2; flex-direction: row; align-items: center; }
-  .basket-line-total strong { font-size: 15px; }
-  .basket-line-total button { font-size: 11px; }
-  .basket-stepper input { font-size: 16px; width: 38px; }
-  .basket-summary-card { padding: 22px; }
+  .basket-line-total strong { font-size: 13px; }
+  .basket-line-total button { min-height: 36px; font-size: 9px; }
+  .basket-line-total svg { width: 13px; height: 13px; }
+  .basket-note { margin: 10px 0 0; font-size: 9px; }
+  .basket-summary-card { border-width: 1px 0 0; border-top-color: #e3eae4; border-radius: 0; padding: 18px 0 0; box-shadow: none; }
+  .basket-summary-card .basket-eyebrow { display: none; }
+  .basket-summary h2 { margin-bottom: 12px; font-size: 18px; }
+  .basket-summary dl > div { margin: 11px 0; font-size: 11px; }
+  .basket-summary .basket-grand-total { margin-top: 12px; padding-top: 13px; }
+  .basket-grand-total dt { font-size: 12px; }
+  .basket-grand-total dd { font-size: 20px; }
+  .basket-coupon-note { margin: 13px 0; padding: 10px; font-size: 9px; }
+  .basket-checkout { min-height: 48px; padding: 12px 15px; font-size: 11px; }
+  .basket-payment-note { margin-top: 10px; font-size: 10px; }
+  .basket-help { padding: 15px 8px; }
   .basket-empty { padding: 38px 20px; }
   .basket-empty h2 { font-size: 24px; }
 }

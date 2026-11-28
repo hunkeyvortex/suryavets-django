@@ -424,13 +424,15 @@ class ProductImage(models.Model):
         """Use locally stored media when present, otherwise the imported Shopify URL."""
         if not self.is_active or self.check_error:
             return ''
-        return self.image.url if self.image else self.source_url
+        from .services.media_urls import file_url, source_url
+        return file_url(self.image) if self.image else source_url(self.source_url)
 
     @property
     def thumbnail_url(self):
         if not self.display_url:
             return ''
-        return self.thumbnail.url if self.thumbnail else self.display_url
+        from .services.media_urls import file_url
+        return (file_url(self.thumbnail) or self.display_url) if self.thumbnail else self.display_url
 
 
 class ProductSpecification(models.Model):
@@ -636,7 +638,7 @@ class Order(models.Model):
     stock_deducted = models.BooleanField(default=False, editable=False)
     inventory_recorded = models.BooleanField(default=False, editable=False)
     user = models.ForeignKey('auth.User', on_delete=models.SET_NULL, related_name='orders', null=True, blank=True)
-    email = models.EmailField()
+    email = models.EmailField(blank=True)
     phone = models.CharField(max_length=20)
     status = models.CharField(max_length=20, choices=Status.choices, default=Status.PENDING)
     payment_status = models.CharField(max_length=20, choices=PaymentStatus.choices, default=PaymentStatus.PENDING)
@@ -810,6 +812,40 @@ class PaymentAttempt(models.Model):
 class CustomerProfile(models.Model):
     user = models.OneToOneField('auth.User', on_delete=models.CASCADE, related_name='customer_profile')
     phone = models.CharField(max_length=20, blank=True)
+
+
+class MobileIdentity(models.Model):
+    """Login identity; never populated from historical profile/shipping phones."""
+    user = models.OneToOneField('auth.User', on_delete=models.CASCADE, related_name='mobile_identity')
+    phone = models.CharField(max_length=13, unique=True)
+    verified_at = models.DateTimeField(null=True, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        constraints = [models.CheckConstraint(condition=models.Q(phone__regex=r'^\+91[6-9][0-9]{9}$'), name='mobile_india_canonical')]
+
+
+class MobileChallenge(models.Model):
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    user = models.ForeignKey('auth.User', null=True, on_delete=models.CASCADE)
+    phone = models.CharField(max_length=13)
+    purpose = models.CharField(max_length=12)
+    verifier = models.CharField(max_length=64)
+    binding = models.CharField(max_length=64)
+    password_digest = models.CharField(max_length=64, blank=True)
+    state = models.CharField(max_length=12, default='pending')
+    attempts = models.PositiveSmallIntegerField(default=0)
+    expires_at = models.DateTimeField()
+    grant_expires_at = models.DateTimeField(null=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        indexes = [models.Index(fields=['phone', 'purpose'], name='mobile_challenge_phone')]
+
+
+class MobileCooldown(models.Model):
+    key = models.CharField(primary_key=True, max_length=64)
+    expires_at = models.DateTimeField()
 
 
 class CustomerPet(models.Model):

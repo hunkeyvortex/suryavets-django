@@ -27,6 +27,7 @@ class MediaSettingsTests(unittest.TestCase):
             'PUBLIC_SITE_URL': 'https://example.invalid',
             'MEDIA_STORAGE_BACKEND': CLOUDINARY,
             'CLOUDINARY_CLOUD_NAME': 'dummy-cloud',
+            'CLOUDINARY_DELIVERY_CLOUD_NAME': 'dummy-cloud',
             'CLOUDINARY_API_KEY': 'dummy-key',
             'CLOUDINARY_API_SECRET': 'dummy-secret',
         })
@@ -81,16 +82,70 @@ with tempfile.TemporaryDirectory(prefix='surya-static-test-') as directory:
                 self.assertIn('Cloudinary media requires', result.stderr)
                 self.assertNotIn('dummy-secret', result.stderr)
 
-    def test_production_filesystem_without_persistent_root_is_rejected(self):
+    def test_production_filesystem_uploads_without_persistent_root_are_rejected(self):
         result = self.run_settings({
             'MEDIA_STORAGE_BACKEND': 'django.core.files.storage.FileSystemStorage',
+            'CRM_MEDIA_UPLOADS_ENABLED': 'True',
         }, succeeds=False)
-        self.assertIn('Configure persistent/external media before production.', result.stderr)
+        self.assertIn('CRM media uploads require persistent/external storage', result.stderr)
+
+    def test_read_only_production_filesystem_is_supported_with_uploads_disabled(self):
+        self.run_settings({
+            'MEDIA_STORAGE_BACKEND': 'django.core.files.storage.FileSystemStorage',
+            'CRM_MEDIA_UPLOADS_ENABLED': 'False',
+        }, assertions="assert settings.CRM_MEDIA_UPLOADS_ENABLED is False")
+
+    def test_production_maintenance_and_database_read_only_must_match(self):
+        for overrides in (
+            {'MAINTENANCE_MODE': 'True', 'DATABASE_RUNTIME_READ_ONLY': 'False'},
+            {'MAINTENANCE_MODE': 'False', 'DATABASE_RUNTIME_READ_ONLY': 'True'},
+        ):
+            with self.subTest(overrides=overrides):
+                result = self.run_settings(overrides, succeeds=False)
+                self.assertIn('must be enabled together', result.stderr)
+
+    def test_read_only_runtime_preserves_existing_postgresql_options(self):
+        self.run_settings({
+            'MAINTENANCE_MODE': 'True',
+            'DATABASE_RUNTIME_READ_ONLY': 'True',
+            'MEDIA_STORAGE_BACKEND': 'django.core.files.storage.FileSystemStorage',
+            'CRM_MEDIA_UPLOADS_ENABLED': 'False',
+            'DATABASE_URL': (
+                'postgresql://dummy:dummy@127.0.0.1:1/dummy'
+                '?options=-c%20statement_timeout%3D5000'
+            ),
+        }, assertions="""
+options = settings.DATABASES['default']['OPTIONS']['options']
+assert '-c statement_timeout=5000' in options
+assert '-c default_transaction_read_only=on' in options
+assert '-c application_name=suryavets-web-maintenance' in options
+assert settings.CLOUDINARY_INLINE_ALLOWLIST_ENABLED is False
+""")
+
+    def test_read_only_runtime_rejects_conflicting_database_url_options(self):
+        result = self.run_settings({
+            'MAINTENANCE_MODE': 'True',
+            'DATABASE_RUNTIME_READ_ONLY': 'True',
+            'DATABASE_URL': (
+                'postgresql://dummy:dummy@127.0.0.1:1/dummy'
+                '?options=-c%20default_transaction_read_only%3Doff'
+            ),
+        }, succeeds=False)
+        self.assertIn('must not override the maintenance read-only', result.stderr)
+
+    def test_production_rejects_inline_cloudinary_ids_without_echoing_them(self):
+        marker = 'media/svm/products/inline-secret-marker'
+        result = self.run_settings({
+            'CLOUDINARY_VERIFIED_PUBLIC_IDS_JSON': '["' + marker + '"]',
+        }, succeeds=False)
+        self.assertIn('Inline Cloudinary verification IDs are not allowed in production', result.stderr)
+        self.assertNotIn(marker, result.stderr)
 
     def test_explicit_persistent_filesystem_remains_supported(self):
         self.run_settings({
             'MEDIA_STORAGE_BACKEND': 'django.core.files.storage.FileSystemStorage',
             'PERSISTENT_MEDIA_ROOT': str(ROOT / 'media'),
+            'CRM_MEDIA_UPLOADS_ENABLED': 'True',
         }, assertions="assert storages['default'].__class__.__name__ == 'FileSystemStorage'")
 
     def test_local_default_does_not_register_optional_apps(self):
@@ -101,6 +156,7 @@ with tempfile.TemporaryDirectory(prefix='surya-static-test-') as directory:
 assert 'cloudinary_storage' not in settings.INSTALLED_APPS
 assert 'cloudinary' not in settings.INSTALLED_APPS
 assert storages['default'].__class__.__name__ == 'FileSystemStorage'
+assert settings.CLOUDINARY_INLINE_ALLOWLIST_ENABLED is True
 """)
 
     def test_s3_configuration_remains_supported(self):

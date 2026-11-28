@@ -1,0 +1,24 @@
+{% extends 'base_shared.html' %}
+{% load static asset_tags %}
+{% block title %}Shop by category | Surya Vets{% endblock %}
+{% block meta_description %}Browse the real Surya Vets catalogue by pet and care category.{% endblock %}
+{% block content %}
+<section class="discovery-page site-shell">
+  <nav class="discovery-breadcrumb" aria-label="Breadcrumb"><a href="{% url 'shop:index' %}">Home</a><span aria-hidden="true">›</span><span aria-current="page">All categories</span></nav>
+  <header class="discovery-heading"><span>EXPLORE THE CATALOGUE</span><h1>All Categories</h1><p>Find food, healthcare and everyday essentials through the categories already used by SuryaVets.</p></header>
+  <section class="category-discovery-grid" aria-label="Product categories">
+    {% for category in discovery_categories %}
+      <a class="category-discovery-card" href="{{ category.get_absolute_url }}">
+        <span class="category-discovery-card__image">
+          {% if category.image %}<img src="{{ category.image|media_url }}" alt="" loading="{% if forloop.counter < 5 %}eager{% else %}lazy{% endif %}">
+          {% elif category.card_image %}<img src="{% static 'images/'|add:category.card_image %}" alt="" loading="lazy">
+          {% else %}<span class="category-discovery-card__fallback" aria-hidden="true">{{ category.name|slice:':1' }}</span>{% endif %}
+        </span>
+        <span class="category-discovery-card__body"><strong>{{ category.name }}</strong><small>{{ category.product_count }} product{{ category.product_count|pluralize }}</small><span>Shop now <span aria-hidden="true">→</span></span></span>
+      </a>
+    {% empty %}
+      <div class="discovery-empty"><h2>Categories are being prepared</h2><p>Please browse all products while we organise this section.</p><a href="{% url 'shop:category_list' %}">Browse products</a></div>
+    {% endfor %}
+  </section>
+</section>
+{% endblock %}

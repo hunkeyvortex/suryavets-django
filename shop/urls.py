@@ -3,6 +3,7 @@ from django.contrib.auth import views as auth_views
 from . import public_views
 from . import catalog_views, views, account_views as account
 from . import payment_views
+from . import mobile_auth
 
 app_name = 'shop'
 
@@ -12,6 +13,9 @@ urlpatterns = [
     
     # Categories - Custom slug pattern to allow & character
     path('categories/', catalog_views.product_list, name='category_list'),
+    path('shop-by-category/', catalog_views.category_discovery, name='category_discovery'),
+    path('brands/', catalog_views.brand_list, name='brand_list'),
+    path('brand/<slug:brand_slug>/', catalog_views.brand_detail, name='brand_detail'),
     re_path(r'^category/(?P<category_slug>[-a-zA-Z0-9_&]+)/$', catalog_views.category_detail, name='category_detail'),
     re_path(r'^category/(?P<category_slug>[-a-zA-Z0-9_&]+)/(?P<subcategory_slug>[-a-zA-Z0-9_&]+)/$', catalog_views.subcategory_detail, name='subcategory_detail'),
     
@@ -23,6 +27,7 @@ urlpatterns = [
     path('cart/', views.cart_detail, name='cart'),
     path('cart/update/<int:item_id>/', views.update_cart_item, name='update_cart_item'),
     path('cart/remove/<int:item_id>/', views.remove_from_cart, name='remove_from_cart'),
+    path('cart/clear/', views.clear_cart, name='clear_cart'),
     
     # Checkout
     path('checkout/', views.checkout, name='checkout'),
@@ -35,6 +40,11 @@ urlpatterns = [
     
     # Authentication
     path('login/', views.login_view, name='login'),
+    path('login/legacy-email/', views.login_view, {'legacy': True}, name='legacy_login'),
+    path('account/mobile/', mobile_auth.request_code, {'enroll': True}, name='mobile_enroll'),
+    path('password-reset/mobile/', mobile_auth.request_code, name='mobile_reset'),
+    path('password-reset/mobile/verify/', mobile_auth.verify_code, name='mobile_verify'),
+    path('password-reset/mobile/new/', mobile_auth.new_password, name='mobile_new_password'),
     path('register/', views.register_view, name='register'),
     path('logout/', views.logout_view, name='logout'),
     path('account/', account.dashboard, name='profile'),
@@ -70,6 +80,6 @@ urlpatterns = [
     path('newsletter/', public_views.newsletter, name='newsletter_signup'),
     path('password-reset/', public_views.SafePasswordResetView.as_view(), name='password_reset'),
     path('password-reset/done/', auth_views.PasswordResetDoneView.as_view(template_name='registration/reset_done.html'), name='password_reset_done'),
-    path('reset/<uidb64>/<token>/', auth_views.PasswordResetConfirmView.as_view(template_name='registration/reset_confirm.html', success_url=reverse_lazy('shop:password_reset_complete')), name='password_reset_confirm'),
+    path('reset/<uidb64>/<token>/', public_views.LegacyPasswordResetConfirmView.as_view(template_name='registration/reset_confirm.html', success_url=reverse_lazy('shop:password_reset_complete')), name='password_reset_confirm'),
     path('reset/complete/', auth_views.PasswordResetCompleteView.as_view(template_name='registration/reset_complete.html'), name='password_reset_complete'),
 ]

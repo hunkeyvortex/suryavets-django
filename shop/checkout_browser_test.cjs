@@ -52,18 +52,18 @@ const path = require('node:path');
     await page.locator('.basket-product').waitFor();
     await page.locator('[data-step="1"]').click();
     assert.equal(await page.locator('[data-basket-quantity] [name="quantity"]').inputValue(), '3');
-    await page.waitForFunction(() => document.querySelector('[data-basket-total]').textContent.includes('320') && document.querySelector('.basket-checkout').getAttribute('aria-disabled') === 'false');
-    assert.match(await page.locator('[data-basket-total]').innerText(), /320/);
+    await page.waitForFunction(() => document.querySelector('[data-basket-total]').textContent.includes('270') && document.querySelector('.basket-checkout').getAttribute('aria-disabled') === 'false');
+    assert.match(await page.locator('[data-basket-total]').innerText(), /270/);
     await page.locator('[data-step="-1"]').click();
-    await page.waitForFunction(() => document.querySelector('[data-basket-total]').textContent.includes('230') && document.querySelector('.basket-checkout').getAttribute('aria-disabled') === 'false');
-    assert.match(await page.locator('[data-basket-total]').innerText(), /230/);
-    for (const width of [320, 360, 375, 390, 412, 430, 768, 1024, 1440]) {
+    await page.waitForFunction(() => document.querySelector('[data-basket-total]').textContent.includes('180') && document.querySelector('.basket-checkout').getAttribute('aria-disabled') === 'false');
+    assert.match(await page.locator('[data-basket-total]').innerText(), /180/);
+    for (const width of [320, 360, 375, 390, 430, 768, 1024, 1440, 1920]) {
       await page.setViewportSize({width, height: 900});
       assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1));
       const items = await page.locator('.basket-products').boundingBox();
       const summary = await page.locator('.basket-summary').boundingBox();
       if (width < 901) assert(summary.y > items.y + items.height, 'Mobile items must precede the summary');
-      if (output && [390, 1440].includes(width)) {
+      if (output) {
         await page.locator('.basket-shell').screenshot({path: path.join(output, `basket-${width}.png`)});
       }
     }
@@ -73,11 +73,24 @@ const path = require('node:path');
     await page.locator('.product-form [name="quantity"]').fill('2');
     await page.locator('.product-form [data-add-to-cart]').click();
     await page.getByRole('link', {name: 'Proceed to checkout'}).click();
-    assert(await page.getByRole('radio', {name: 'Cash on Delivery (COD)', exact: false}).isChecked());
-    assert(await page.getByRole('radio', {name: 'Online Payment', exact: false}).isDisabled());
+    assert.equal(await page.getByRole('radio', {name: 'Cash on Delivery (COD)', exact: false}).count(), 0);
+    assert.equal(await page.getByRole('radio', {name: 'Online Payment', exact: false}).count(), 0);
+    await page.locator('[data-checkout-form]').evaluate(form => { form.noValidate = true; });
+    await page.getByRole('button', {name: 'Review delivery & total'}).click();
+    await page.locator('.checkout-field-error').first().waitFor();
+    if (output) await page.locator('.checkout-shell').screenshot({path:path.join(output, 'checkout-invalid-390.png')});
     const values = {email:'browser-test@example.com',phone:'9999999999',shipping_name:'Test Buyer',shipping_address_line_1:'1 Test Street',shipping_city:'Mumbai',shipping_state:'Maharashtra',shipping_postal_code:'400001'};
     for (const [name, value] of Object.entries(values)) await page.locator(`[data-checkout-form] [name="${name}"]`).fill(value);
     await page.locator('[name="billing_same_as_shipping"]').check();
+    await page.locator('[name="shipping_postal_code"]').fill('400099');
+    await page.getByRole('button', {name: 'Review delivery & total'}).click();
+    await page.locator('.checkout-delivery-status').getByText('Delivery is not currently configured for this PIN code. No order has been placed.').waitFor();
+    if (output) await page.locator('.checkout-shell').screenshot({path:path.join(output, 'checkout-unsupported-390.png')});
+    await page.locator('[name="shipping_postal_code"]').fill('400001');
+    await page.getByRole('button', {name: 'Review delivery & total'}).click();
+    await page.getByText('Delivery reviewed').waitFor();
+    assert(await page.getByRole('radio', {name: 'Cash on Delivery (COD)', exact: false}).isChecked());
+    assert.equal(await page.getByRole('radio', {name: 'Online Payment', exact: false}).count(), 0);
     await page.locator('[name="terms"]').check();
     if (coupons) {
       await page.locator('[name="coupon_code"]').fill('browser15');
@@ -95,10 +108,10 @@ const path = require('node:path');
       await page.locator('[name="billing_same_as_shipping"]').check();
       assert(!(await page.locator('[data-billing-fields]').isVisible()));
     }
-    for (const width of (coupons ? [375, 390, 430, 768, 1024, 1440] : [390, 1440])) {
+    for (const width of [320, 360, 375, 390, 430, 768, 1024, 1440, 1920]) {
       await page.setViewportSize({width,height:900});
       assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false);
-      if (coupons && output && [390, 1440].includes(width)) {
+      if (output) {
         await page.locator('.skip-link').focus();
         assert.equal(await page.locator('.skip-link').evaluate(el => getComputedStyle(el).clipPath), 'none');
         await page.locator('[name="shipping_name"]').focus();
@@ -111,10 +124,10 @@ const path = require('node:path');
     await page.waitForURL('**/checkout/confirmation/**');
     const receipt = page.url();
     assert.match(await page.locator('body').innerText(), /Order placed successfully/i);
-    for (const width of [320, 360, 375, 390, 412, 430, 768, 1440]) {
+    for (const width of [320, 360, 375, 390, 430, 768, 1024, 1440, 1920]) {
       await page.setViewportSize({width, height:900});
       assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1));
-      if (output && [390,1440].includes(width)) await page.locator('.receipt-card').screenshot({path:path.join(output, `confirmation-${width}.png`)});
+      if (output) await page.locator('.receipt-card').screenshot({path:path.join(output, `confirmation-${width}.png`)});
     }
     const duplicate = await page.request.post(origin + '/checkout/', {form: payload, headers: {Referer: origin + '/checkout/'}});
     assert.equal(duplicate.status(), 200); assert.equal(duplicate.url(), receipt);

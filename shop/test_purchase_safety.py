@@ -3,7 +3,7 @@ from decimal import Decimal
 from types import SimpleNamespace
 from django.contrib.auth import get_user_model
 from django.contrib.auth.models import AnonymousUser
-from django.test import TestCase
+from django.test import TestCase, override_settings
 from django.urls import reverse
 from shop.models import Category, Product, ProductVariant, Cart, CartItem, Order, OrderItem, InventoryMovement, CatalogReviewEvent
 from shop.services.purchasing import purchase_state
@@ -14,19 +14,27 @@ from shop.services.accounts import merge_guest_cart, CartMergeError
 from shop.services.variants import card_offer, variant_options
 from shop.services.pricing import catalog_price_expression
 from shop.test_checkout import CHECKOUT_DATA
+from shop.testing_delivery import TEST_DELIVERY_POLICY
 
 
+from shop.test_purchase_authorization import approve_fixture
+
+@override_settings(SURYAVETS_DELIVERY_POLICY=TEST_DELIVERY_POLICY)
 class PurchasePolicyTests(TestCase):
     def setUp(self):
         self.product = Product.objects.create(name='Safety food', category=Category.objects.create(name='Dog'), base_price=200, stock_quantity=10)
         self.valid = ProductVariant.objects.create(product=self.product, name='1 KG', selling_price=180, stock_quantity=10, quantity=1, unit='kg', comparison_group='food')
-        self.zero = ProductVariant.objects.create(product=self.product, name='4 KG', selling_price=0, stock_quantity=10, quantity=4, unit='kg', comparison_group='food')
+        # Start with genuinely approvable packs; negative tests corrupt prices
+        # explicitly after review. An out-of-stock pack may remain approved.
+        self.zero = ProductVariant.objects.create(product=self.product, name='4 KG', selling_price=180, stock_quantity=0, quantity=4, unit='kg', comparison_group='food')
+        approve_fixture(self.product)
         self.user = get_user_model().objects.create_user(username='buyer', password='test-password')
 
     def post(self, variant, **extra):
         return self.client.post(reverse('shop:add_to_cart', args=[self.product.pk]), {'variant_id': variant.pk, 'quantity': 1, **extra})
 
     def test_crafted_zero_and_buy_now_requests_rejected(self):
+        ProductVariant.objects.filter(pk=self.zero.pk).update(selling_price=0)
         for intent in ('', 'buy_now'):
             self.post(self.zero, intent=intent)
             self.assertFalse(CartItem.objects.exists())
@@ -60,7 +68,7 @@ class PurchasePolicyTests(TestCase):
         CatalogReviewEvent.objects.create(product=self.product, decision='held', evidence='Needs owner review')
         self.post(self.valid)
         self.assertFalse(CartItem.objects.exists())
-        CatalogReviewEvent.objects.create(product=self.product, decision='approved', evidence='Test approval')
+        approve_fixture(self.product)
         self.assertTrue(purchase_state(self.product, self.valid).allowed)
         self.assertFalse(purchase_state(self.product, self.zero).allowed)
         self.product.is_active = False
@@ -90,9 +98,9 @@ class PurchasePolicyTests(TestCase):
         cart = Cart.objects.create()
         CartItem.objects.create(cart=cart, product=self.product, product_variant=self.valid, quantity=1)
         CartItem.objects.create(cart=cart, product=self.product, product_variant=self.zero, quantity=1)
-        token = review_token(cart, list(cart_items(cart)))
+        token = review_token(cart, list(cart_items(cart)), postal_code='400001')
         before = list(ProductVariant.objects.values_list('pk', 'selling_price', 'stock_quantity'))
-        with self.assertRaisesMessage(CheckoutError, 'Price unavailable'):
+        with self.assertRaisesMessage(CheckoutError, 'not enough stock'):
             place_order(cart, AnonymousUser(), token, CHECKOUT_DATA)
         self.assertFalse(Order.objects.exists())
         self.assertFalse(OrderItem.objects.exists())
@@ -103,7 +111,7 @@ class PurchasePolicyTests(TestCase):
     def test_checkout_revalidates_each_changed_catalog_state(self):
         cart = Cart.objects.create()
         CartItem.objects.create(cart=cart, product=self.product, product_variant=self.valid, quantity=1)
-        token = review_token(cart, list(cart_items(cart)))
+        token = review_token(cart, list(cart_items(cart)), postal_code='400001')
         for changes in ({'is_active': False}, {'selling_price': -1}, {'stock_quantity': 0}):
             ProductVariant.objects.filter(pk=self.valid.pk).update(is_active=True, selling_price=180, stock_quantity=10)
             ProductVariant.objects.filter(pk=self.valid.pk).update(**changes)
@@ -117,7 +125,7 @@ class PurchasePolicyTests(TestCase):
         coupon = Coupon.objects.create(code='SAFETY10', name='Safety fixture', kind='percent', value=10, is_active=True)
         cart = Cart.objects.create()
         CartItem.objects.create(cart=cart, product=self.product, product_variant=self.valid, quantity=1)
-        token = review_token(cart, list(cart_items(cart)), coupon.code)
+        token = review_token(cart, list(cart_items(cart)), coupon.code, postal_code='400001')
         ProductVariant.objects.filter(pk=self.valid.pk).update(selling_price=0)
         with self.assertRaises(CheckoutError):
             place_order(cart, AnonymousUser(), token, {**CHECKOUT_DATA, 'coupon_code': coupon.code})
@@ -167,7 +175,9 @@ class PurchasePolicyTests(TestCase):
         self.user.is_staff = self.user.is_superuser = True
         self.user.save()
         self.client.force_login(self.user)
+        ProductVariant.objects.filter(pk=self.zero.pk).update(selling_price=0)
         self.assertContains(self.client.get(url, {'safety': 'zero'}), self.product.name)
+        ProductVariant.objects.filter(pk=self.zero.pk).update(selling_price=180)
         response = self.client.get(url, {'safety': 'blocked'})
         self.assertNotContains(response, self.product.name)
         ProductVariant.objects.filter(product=self.product).update(selling_price=0)

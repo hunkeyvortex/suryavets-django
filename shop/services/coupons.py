@@ -10,8 +10,8 @@ class CouponError(Exception):
     pass
 
 
-def checkout_totals(items, code='', *, lock=False):
-    totals = cart_totals(items)
+def checkout_totals(items, code='', *, lock=False, postal_code=''):
+    totals = cart_totals(items, postal_code)
     totals.update(coupon=None, coupon_snapshot=None, discount_amount=Decimal('0.00'))
     code = str(code or '').strip().upper()
     if not code:

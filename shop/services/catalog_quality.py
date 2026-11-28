@@ -8,6 +8,7 @@ from decimal import Decimal
 from pathlib import Path
 
 from django.core.files.storage import FileSystemStorage
+from .media_urls import cloudinary_url, is_cloudinary_reference
 from django.db import connection
 from django.utils.html import strip_tags
 from PIL import Image
@@ -90,7 +91,12 @@ def inspect_photo(photo, cache):
     if photo.check_error:
         issues.append('Recorded media check failure: ' + photo.check_error)
     if photo.image:
-        if isinstance(photo.image.storage, FileSystemStorage):
+        if is_cloudinary_reference(photo.image.name):
+            if cloudinary_url(photo.image.name):
+                usable = True
+            else:
+                issues.append('Unapproved or invalid Cloudinary reference')
+        elif isinstance(photo.image.storage, FileSystemStorage):
             try:
                 path = Path(photo.image.path)
                 if not path.is_file():

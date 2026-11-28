@@ -16,11 +16,13 @@ class PurchaseSafetyBrowserTests(StaticLiveServerTestCase):
         cat = Category.objects.create(name='Dog')
         mixed = Product.objects.create(name='Safety mixed family', slug='safety-mixed', category=cat, base_price=200, stock_quantity=10)
         good = ProductVariant.objects.create(product=mixed, name='1 KG', selling_price=180, stock_quantity=10)
-        bad = ProductVariant.objects.create(product=mixed, name='4 KG', selling_price=0, stock_quantity=10)
+        bad = ProductVariant.objects.create(product=mixed, name='4 KG', selling_price=180, stock_quantity=0)
+        from shop.testing_approval import approve_sale
+        approve_sale(mixed)
         blocked = Product.objects.create(name='Safety unavailable family', slug='safety-unavailable', category=cat, base_price=200)
-        ProductVariant.objects.create(product=blocked, name='5 KG', selling_price=0, stock_quantity=10)
+        zero = ProductVariant.objects.create(product=blocked, name='5 KG', selling_price=0, stock_quantity=10)
         cart = Cart.objects.create()
-        CartItem.objects.create(cart=cart, product=mixed, product_variant=bad, quantity=1)
+        CartItem.objects.create(cart=cart, product=blocked, product_variant=zero, quantity=1)
         client = Client()
         session = client.session
         session[SESSION_CART_KEY] = str(cart.pk)

@@ -9,12 +9,13 @@ const path=require('node:path');
   try {
     for(const width of [320,360,375,390,412,430,768,1024,1440]) {
       const context=await browser.newContext({viewport:{width,height:900}});
+      await context.route('https://example.test/variant-fixture-*.png',route=>route.fulfill({contentType:'image/svg+xml',body:'<svg xmlns="http://www.w3.org/2000/svg" width="120" height="170"><rect width="120" height="170" fill="#dbead4"/><text x="12" y="85">Test pack</text></svg>'}));
       const page=await context.newPage(), errors=[];
       page.on('pageerror',e=>errors.push(e.message));
       await page.goto(origin+'/categories/');
       assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),`Card grid overflow ${width}`);
       const inlineCard = page.locator('[data-product-card]');
-      await inlineCard.locator('input[data-name="5 kg"]').check();
+      await inlineCard.locator('input[data-name="5 kg"]').evaluate(input=>input.click());
       assert.equal(await inlineCard.locator('[data-card-price]').innerText(),'₹2,950.00');
       assert.equal(await inlineCard.locator('[data-card-regular]').innerText(),'₹3,500.00');
       assert.equal(await inlineCard.locator('[data-card-saving]').innerText(),'You save ₹550.00');
@@ -27,7 +28,8 @@ const path=require('node:path');
         fs.mkdirSync(process.env.SURYA_BROWSER_ARTIFACTS,{recursive:true});
         await page.locator('.catalog-product-grid').screenshot({path:path.join(process.env.SURYA_BROWSER_ARTIFACTS,`variant-cards-${width}.png`)});
       }
-      await inlineCard.getByRole('button',{name:'Add to Cart',exact:true}).click();
+      await inlineCard.getByRole('button',{name:'Choose size',exact:true}).click();
+      await page.locator('dialog[open]').getByRole('button',{name:'Add to Cart',exact:true}).click();
       await page.waitForURL('**/cart/');
       await page.goto(origin+'/cart/');
       assert((await page.locator('body').innerText()).includes('5 kg'));
@@ -37,13 +39,24 @@ const path=require('node:path');
       assert((await page.locator('body').innerText()).includes('5,900.00'));
       await page.getByRole('button',{name:/^Remove /}).click();
       await page.goto(origin+'/categories/');
-      await page.getByRole('link',{name:'View product',exact:true}).click();
-      const overflow=async()=>assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),`Overflow ${width}: ${page.url()}`);
+      await page.locator('[data-product-card] .store-product-card__image').click();
+      const overflow=async()=>{
+        await page.evaluate(()=>document.fonts.ready);
+        await page.waitForFunction(()=>document.documentElement.scrollWidth<=innerWidth+1,{},{timeout:3000}).catch(()=>{});
+        const overflowing=await page.evaluate(()=>[...document.querySelectorAll('body *')].filter(e=>e.getBoundingClientRect().right>innerWidth+1).map(e=>({tag:e.tagName,cls:e.className,text:e.textContent.slice(0,100),right:e.getBoundingClientRect().right})).slice(-12));
+        assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),`Overflow ${width}: ${page.url()} ${JSON.stringify(overflowing)}`);
+      };
       await overflow();
+      assert.equal(await page.locator('.product-breadcrumb').isVisible(),true);
+      assert.equal(await page.getByText('Exact pack',{exact:true}).isVisible(),true);
+      assert.equal(await page.getByText('Server-checked',{exact:true}).isVisible(),true);
+      assert.equal(await page.getByText('Cart review',{exact:true}).isVisible(),true);
+      assert.equal(await page.getByText('Best Price',{exact:true}).count(),0);
+      assert.equal(await page.getByRole('heading',{name:'Customer Reviews'}).count(),0);
       const small=page.locator('input[data-name="1.5 kg"]'), large=page.locator('input[data-name="5 kg"]');
-      await small.check();
+      await page.locator('label.buying-option:has(input[data-name="1.5 kg"])').click();
       assert.equal(await page.locator('[data-product-price]').innerText(),'₹1,050.00');
-      await large.check();
+      await page.locator('label.buying-option:has(input[data-name="5 kg"])').click();
       assert.equal(await page.locator('[data-product-price]').innerText(),'₹2,950.00');
       assert.equal(await page.locator('[data-product-compare]').innerText(),'₹3,500.00');
       assert.equal(await page.locator('[data-product-discount]').innerText(),'15% OFF');
@@ -58,7 +71,7 @@ const path=require('node:path');
       assert.equal(await page.locator('[data-product-main-image]').getAttribute('alt'),'5 kg test fixture');
       assert.equal(await page.locator('[data-product-image]:visible').count(),1);
       assert(await page.locator('[data-product-main-image]').evaluate(img=>img.complete&&img.naturalWidth>0));
-      assert(await page.locator('.buying-option').filter({has:large}).getByText('Best value',{exact:true}).isVisible());
+      assert(await page.locator('label.buying-option:has(input[data-name="5 kg"])').getByText('Best value',{exact:true}).isVisible());
       assert(!(await page.locator('input[data-name="10 kg"]').isEnabled()));
       for(const label of await page.locator('.buying-option').all()){ const box=await label.boundingBox();assert(box.width>=44&&box.height>=44); }
       await page.getByRole('button',{name:'Increase quantity',exact:true}).click();
@@ -74,14 +87,24 @@ const path=require('node:path');
       await page.waitForFunction(()=>document.querySelector('.basket-line-total > strong').textContent.includes('8,850.00') && document.querySelector('.basket-checkout').getAttribute('aria-disabled')==='false');
       assert.equal(await page.locator('.basket-quantity input[name="quantity"]').inputValue(),'3');
       assert.equal(await page.locator('.basket-line-total > strong').innerText(),'₹8,850.00');
-      await page.goto(origin+'/product/variant-test-food/'); await small.check();
+      await page.goto(origin+'/product/variant-test-food/'); await page.locator('label.buying-option:has(input[data-name="1.5 kg"])').click();
       await page.getByRole('button',{name:'Add to Cart',exact:true}).click(); await page.waitForURL('**/cart/');
       assert.equal(await page.locator('.basket-variant').count(),2);
       assert.deepEqual((await page.locator('.basket-variant').allTextContents()).sort(),['1.5 kg','5 kg']);
       await page.goto(origin+'/product/variant-test-food/');
       await large.focus(); await page.keyboard.press('Space');
       assert(await large.isChecked());
-      await page.getByRole('button',{name:'Buy now',exact:true}).click(); await page.waitForURL('**/checkout/');
+      // The approved mobile layout intentionally hides the secondary Buy now
+      // action. Exercise its real cart-to-checkout route, and Buy now on desktop.
+      if(width<=760){
+        assert.equal(await page.locator('.buying-now').isVisible(),false);
+        await page.getByRole('button',{name:'Add to Cart',exact:true}).click();
+        await page.waitForURL('**/cart/');
+        await page.locator('.basket-summary .basket-checkout').click();
+      } else {
+        await page.getByRole('button',{name:'Buy now',exact:true}).click();
+      }
+      await page.waitForURL('**/checkout/');
       await overflow(); assert.deepEqual(errors,[]);
       await context.close();
     }

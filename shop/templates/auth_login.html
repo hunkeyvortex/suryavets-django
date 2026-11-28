@@ -1,9 +1,10 @@
 {% extends 'auth_base.html' %}
 {% block title %}Welcome back | SuryaVets{% endblock %}
 {% block auth_content %}
-<p><a href="{% url 'shop:password_reset' %}">Forgot your password?</a></p>
-<p class="auth-kicker">GOOD TO HAVE YOU BACK</p><h1>Your pet's care,<br>all in one place.</h1><p class="auth-intro">Sign in with your email and SuryaVets password to see your orders and saved addresses.</p>
+<p class="auth-kicker">SURYAVETS ACCOUNT</p><h1>Welcome back</h1><p class="auth-intro">{% if legacy %}Existing email account? Sign in here, then add your mobile number securely.{% else %}Sign in with your mobile number and password. No OTP needed.{% endif %}</p>
 <div class="auth-tabs"><a href="{% url 'shop:login' %}?next={{ next|urlencode }}" aria-current="page">Sign in</a><a href="{% url 'shop:register' %}?next={{ next|urlencode }}">Create account</a></div>
-<form method="post" class="auth-form">{% csrf_token %}<input type="hidden" name="next" value="{{ next }}">{% include 'includes/auth_fields.html' %}<button class="auth-submit" type="submit">Sign in <span aria-hidden="true">→</span></button></form>
+<form method="post" class="auth-form">{% csrf_token %}<input type="hidden" name="next" value="{{ next }}">{% include 'includes/auth_fields.html' %}<button class="auth-submit" type="submit">Log In <span aria-hidden="true">→</span></button></form>
+<p class="auth-switch"><a href="{% if legacy %}{% url 'shop:password_reset' %}{% else %}{% url 'shop:mobile_reset' %}{% endif %}">Forgot Password?</a></p>
+<p class="auth-support">{% if legacy %}<a href="{% url 'shop:login' %}">Mobile login</a>{% else %}Existing email-only account? <a href="{% url 'shop:legacy_login' %}?next={{ next|urlencode }}">Use legacy email login</a>{% endif %}</p>
 <p class="auth-switch">New to SuryaVets? <a href="{% url 'shop:register' %}?next={{ next|urlencode }}">Create your account</a></p><p class="auth-support">Need help signing in? <a href="{% url 'shop:contact' %}">Contact our team</a></p>
 {% endblock %}

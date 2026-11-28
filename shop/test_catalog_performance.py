@@ -11,6 +11,7 @@ from .catalog_views import _apply_catalog_controls, _product_queryset
 from .models import Category, PetCategory, Product, ProductVariant
 from .services.pricing import catalog_price_expression
 from .services.product_cards import product_card
+from shop.testing_approval import approve_sale
 
 
 class CatalogQueryRegressionTests(TestCase):
@@ -19,10 +20,12 @@ class CatalogQueryRegressionTests(TestCase):
         self.root = self.product('Family', base_price='500')
         self.pack = ProductVariant.objects.create(product=self.root, name='1 kg',
             sku='ROOT-PACK-UNIQUE', selling_price='180', stock_quantity=2)
-        self.member = self.product('Family large', variant_family=self.root)
+        self.member = self.product('Family large', variant_family=self.root, base_price='350')
         self.large = ProductVariant.objects.create(product=self.member, name='2 kg',
             sku='MEMBER-PACK-UNIQUE', selling_price='300', stock_quantity=2)
         self.simple = self.product('Simple', selling_price='220')
+        approve_sale(self.root); approve_sale(self.member); approve_sale(self.simple)
+        self.pack.refresh_from_db(); self.large.refresh_from_db()
         self.list_url = reverse('shop:category_list')
 
     def product(self, name, **fields):
@@ -102,6 +105,7 @@ class CatalogQueryRegressionTests(TestCase):
         self.large.selling_price = Decimal('1')
         self.large.save()
         ProductVariant.objects.create(product=self.root, name='Disabled', selling_price='0.50', is_active=False)
+        approve_sale(self.root)
         self.assertEqual(self.ids(max_price='180'), [self.root.pk])
         self.assertEqual(self.ids(max_price='179.99'), [])
         self.pack.stock_quantity = 0
@@ -113,25 +117,30 @@ class CatalogQueryRegressionTests(TestCase):
         self.assertEqual(self.ids(availability='out_of_stock'), [self.root.pk])
         self.assertEqual(self.ids(availability='in_stock'), [self.simple.pk])
 
-    def test_untracked_simple_product_remains_available(self):
+    def test_untracked_policy_change_requires_new_approval(self):
         self.simple.track_inventory = False
         self.simple.stock_quantity = 0
         self.simple.save()
-        self.assertIn(self.simple.pk, self.ids(availability='in_stock'))
+        self.assertNotIn(self.simple.pk, self.ids(availability='in_stock'))
 
     def test_legacy_paise_and_zero_exact_price_match_cards(self):
         self.pack.selling_price = None
         self.pack.price_override = Decimal('115')
         self.pack.discount_percentage = 17
         self.pack.save()
-        for expected in (Decimal('95.45'), Decimal('300')):
-            if expected == Decimal('300'):
+        for expected in (Decimal('95.45'), None):
+            if expected is None:
                 self.pack.selling_price = Decimal('0')
                 self.pack.save()
+            else:
+                approve_sale(self.root)
             product = _product_queryset().annotate(offer=catalog_price_expression()).get(pk=self.root.pk)
             self.assertEqual(product.offer, expected)
-            self.assertEqual(product_card(product)['selected']['price'], expected)
-            self.assertEqual(self.ids(min_price=str(expected), max_price=str(expected)), [self.root.pk])
+            if expected is None:
+                self.assertFalse(product_card(product)['selected']['available'])
+            else:
+                self.assertEqual(product_card(product)['selected']['price'], expected)
+                self.assertEqual(self.ids(min_price=str(expected), max_price=str(expected)), [self.root.pk])
 
     def test_invalid_prices_are_ignored_without_price_scan(self):
         for value in ('NaN', 'Infinity', '-1', 'bad'):
